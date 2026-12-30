@@ -177,7 +177,6 @@ async function execute(
   env: Env,
   user: User,
   net: string,
-  origin: string,
 ) {
   if (name === 'list_recent_sends') {
     const { limit } = z
@@ -226,7 +225,7 @@ async function execute(
     const verified = await isVerified(env, user.id, recipient)
     let checkoutUrl: string | undefined
     if (input.start_checkout) {
-      checkoutUrl = (await checkout(env, user, origin)).url
+      checkoutUrl = checkout(env, user)
       await note(env, user.id, 'checkout')
     }
     const address = sender(env)
@@ -379,7 +378,6 @@ export async function mcp(request: Request, user: User, env: Env) {
           env,
           user,
           network(request),
-          new URL(request.url).origin,
         )
         return success({ content: [{ type: 'text', text: JSON.stringify(result) }] })
       } catch (e) {

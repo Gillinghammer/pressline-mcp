@@ -4,28 +4,27 @@ import { reached } from './attribution.js'
 import { HttpError, json, type Env, type User } from './env.js'
 import { bodyLimit, readText } from './limits.js'
 
-// The Polar Sandbox product. Production mode refuses it, so test payments never count as real.
-const sandboxProduct = 'fd39e099-51a9-4a9b-b9f5-e89e99440aa3'
+// Sandbox and production have separate setting names, so a leftover test value cannot take a live
+// role. This also refuses a sandbox value that was pasted into a production setting.
+const production = (env: Env) => {
+  const { POLAR_PRODUCT_ID: product, POLAR_WEBHOOK_SECRET: secret } = env
+  if (!product || !secret) return null
+  if (product === env.POLAR_SANDBOX_PRODUCT_ID || secret === env.POLAR_SANDBOX_WEBHOOK_SECRET)
+    return null
+  return { product, secret }
+}
 
 export const billingEnv = (env: Env) =>
   env.POLAR_ENV === 'production' ? ('production' as const) : ('sandbox' as const)
-
-const productionProduct = (env: Env) =>
-  billingEnv(env) === 'production' &&
-  !!env.POLAR_PRODUCT_ID &&
-  env.POLAR_PRODUCT_ID !== sandboxProduct
-
-const productionLink = (env: Env) =>
-  /^https:\/\/(?:buy|api)\.polar\.sh\//.test(env.POLAR_CHECKOUT_LINK ?? '')
 
 /**
  * True when the public can subscribe with a real card. A partly configured production mode stays
  * closed instead of taking money it cannot match to a key.
  */
 export const selling = (env: Env) =>
-  productionProduct(env) &&
-  !!env.POLAR_WEBHOOK_SECRET &&
-  (!!env.POLAR_ACCESS_TOKEN || productionLink(env))
+  billingEnv(env) === 'production' &&
+  !!production(env) &&
+  /^https:\/\/(?:buy|api)\.polar\.sh\//.test(env.POLAR_CHECKOUT_LINK ?? '')
 
 export const billingStatus = (env: Env) =>
   billingEnv(env) === 'sandbox' ? 'test' : selling(env) ? 'live' : 'misconfigured'
@@ -34,45 +33,22 @@ export const billingClosed =
   'Billing opens soon, so hosted keys only build previews for now. Join the waitlist at https://presslinemcp.com/#waitlist, or self-host to send today.'
 
 /** Returns a checkout address for this key, or throws an error that says why there is none. */
-export async function checkout(
-  env: Env,
-  user: User,
-  origin: string,
-): Promise<{ url: string; id?: string }> {
+export function checkout(env: Env, user: User) {
   if (user.access === 'paid')
     throw new HttpError(409, 'This key already has an active subscription.')
-  if (user.access !== 'operator') {
+  const operator = user.access === 'operator'
+  if (!operator) {
     if (!selling(env)) throw new HttpError(403, billingClosed)
     if (user.billing_env !== 'production' || user.mode !== 'live')
       throw new HttpError(409, 'This key only builds previews. Create a new key to subscribe.')
   }
-  if (!env.POLAR_ACCESS_TOKEN) {
-    if (!env.POLAR_CHECKOUT_LINK) throw new HttpError(503, 'Checkout not configured')
-    // Polar copies reference_id to the subscription, which lets the webhook find this account.
-    const url = new URL(env.POLAR_CHECKOUT_LINK)
-    url.searchParams.set('reference_id', user.id)
-    return { url: url.href }
-  }
-  if (!env.POLAR_PRODUCT_ID) throw new HttpError(503, 'Checkout not configured')
-  const api =
-    billingEnv(env) === 'production' ? 'https://api.polar.sh' : 'https://sandbox-api.polar.sh'
-  const response = await fetch(api + '/v1/checkouts/', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${env.POLAR_ACCESS_TOKEN}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      products: [env.POLAR_PRODUCT_ID],
-      metadata: { user_id: user.id },
-      success_url: origin + '/?checkout=success&checkout_id={CHECKOUT_ID}',
-    }),
-    signal: AbortSignal.timeout(10000),
-  })
-  const session =
-    response.ok && z.object({ url: z.url(), id: z.string() }).safeParse(await response.json())
-  if (!session || !session.success) throw new HttpError(502, 'Checkout unavailable')
-  return session.data
+  // Operator keys always test against the sandbox.
+  const link = operator ? env.POLAR_SANDBOX_CHECKOUT_LINK : env.POLAR_CHECKOUT_LINK
+  if (!link) throw new HttpError(503, 'Checkout not configured')
+  // Polar copies reference_id to the subscription, which lets the webhook find this account.
+  const url = new URL(link)
+  url.searchParams.set('reference_id', user.id)
+  return url.href
 }
 
 const subscription = z.object({
@@ -89,35 +65,45 @@ const subscription = z.object({
   }),
 })
 
-export async function webhook(request: Request, env: Env) {
-  const secret = env.POLAR_WEBHOOK_SECRET
-  const environment = billingEnv(env)
-  if (!secret || !env.POLAR_PRODUCT_ID || (environment === 'production' && !productionProduct(env)))
-    return json({ error: 'Webhook not configured' }, 503)
-  const raw = await readText(request, bodyLimit.webhook)
+function verified(raw: string, request: Request, secret: string): unknown {
   const headers = {
     'webhook-signature': request.headers.get('webhook-signature') ?? '',
     'webhook-timestamp': request.headers.get('webhook-timestamp') ?? '',
     'webhook-id': request.headers.get('webhook-id') ?? '',
   }
   // Polar supports both literal UTF-8 and Standard Webhooks encoded secrets.
-  let payload: unknown
-  try {
-    payload = new Webhook(btoa(secret)).verify(raw, headers)
-  } catch {
+  for (const form of [btoa(secret), secret])
     try {
-      payload = new Webhook(secret).verify(raw, headers)
-    } catch {
-      return json({ error: 'Invalid signature' }, 403)
-    }
+      return new Webhook(form).verify(raw, headers)
+    } catch {}
+  return undefined
+}
+
+/**
+ * The secret that signed an event decides its environment, not POLAR_ENV. Closing signups
+ * therefore never loses a renewal or cancellation from someone who already paid.
+ */
+export async function webhook(request: Request, env: Env) {
+  const live = production(env)
+  const test = env.POLAR_SANDBOX_WEBHOOK_SECRET
+  if (!live && !test) return json({ error: 'Webhook not configured' }, 503)
+  const raw = await readText(request, bodyLimit.webhook)
+  let environment = 'production'
+  let product = live?.product
+  let payload = live && verified(raw, request, live.secret)
+  if (!payload && test) {
+    environment = 'sandbox'
+    product = env.POLAR_SANDBOX_PRODUCT_ID
+    payload = verified(raw, request, test)
   }
+  if (!payload) return json({ error: 'Invalid signature' }, 403)
   const { type } = z.object({ type: z.string() }).parse(payload)
   if (!type.startsWith('subscription.')) return json({ ignored: true })
   const { timestamp, data } = subscription.parse(payload)
   // Checkout Links carry our user ID as reference_id. Prefer per-subscription metadata, since
   // one Polar customer (one email) can pay for several Pressline keys.
   const userId = data.metadata?.user_id ?? data.metadata?.reference_id ?? data.customer?.external_id
-  if (!userId || data.product_id !== env.POLAR_PRODUCT_ID) return json({ ignored: true })
+  if (!userId || data.product_id !== product) return json({ ignored: true })
   const time = Date.parse(timestamp)
   if (!Number.isFinite(time)) return json({ error: 'Invalid timestamp' }, 400)
   // A cancellation scheduled for period end remains active until revocation.

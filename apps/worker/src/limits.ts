@@ -29,20 +29,6 @@ export async function hash(env: Env, value: string) {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-async function window(env: Env, name: string, subject: string, seconds: number) {
-  const slot = Math.floor(Date.now() / 1000 / seconds)
-  return { slot, bucket: name + ':' + (await hash(env, [name, subject, slot].join('|'))) }
-}
-
-/** Reads a counter without using it. */
-async function isFull(env: Env, name: string, subject: string, limit: number, seconds: number) {
-  const { bucket } = await window(env, name, subject, seconds)
-  const row = await env.DB.prepare('SELECT count FROM counters WHERE bucket=?')
-    .bind(bucket)
-    .first<{ count: number }>()
-  return (row?.count ?? 0) >= limit
-}
-
 /** One network: an IPv4 address, or the first 64 bits of an IPv6 address. */
 export function network(request: Request) {
   const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown'
@@ -58,7 +44,7 @@ export function network(request: Request) {
 /**
  * Takes one unit from a fixed window. The check and the increment are one statement, so parallel
  * requests cannot pass the limit. The subject and window are hashed together, so stored rows
- * cannot be linked to an address or across windows.
+ * cannot be linked to an address or across windows. Returns the counter used, or null at the limit.
  */
 export async function take(
   env: Env,
@@ -67,8 +53,9 @@ export async function take(
   limit: number,
   seconds: number,
 ) {
-  if (limit <= 0) return false
-  const { slot, bucket } = await window(env, name, subject, seconds)
+  if (limit <= 0) return null
+  const slot = Math.floor(Date.now() / 1000 / seconds)
+  const bucket = name + ':' + (await hash(env, [name, subject, slot].join('|')))
   const row = await env.DB.prepare(
     `INSERT INTO counters(bucket,count,expires_ms) VALUES(?,1,?)
     ON CONFLICT(bucket) DO UPDATE SET count=count+1 WHERE counters.count<?
@@ -76,7 +63,7 @@ export async function take(
   )
     .bind(bucket, (slot + 1) * seconds * 1000, limit)
     .first()
-  return row !== null && row !== undefined
+  return row ? bucket : null
 }
 
 /** Short burst limit per network and route. */
@@ -102,19 +89,45 @@ const dailyTotal = (env: Env) => {
 
 /** Returns a message when a send must be refused. Run it just before handing over the email. */
 export async function reserveSend(env: Env, userId: string, access: Access, recipient: string) {
-  const limits = accountLimits[access]
-  // Look at the shared limits first, so a refusal there does not use up this account's own.
-  if (await isFull(env, 'send-all', 'all', dailyTotal(env), DAY)) return serviceFull
-  if (await isFull(env, 'send-recipient', recipient, perRecipient, DAY)) return recipientFull
-  if (!(await take(env, 'send-hour', userId, limits.sendsPerHour, HOUR)))
-    return `This key can send ${limits.sendsPerHour} editions an hour. Try again next hour.`
-  if (!(await take(env, 'send-day', userId, limits.sendsPerDay, DAY)))
-    return `This key can send ${limits.sendsPerDay} editions a day. The limit resets at 00:00 UTC.`
-  if (!(await take(env, 'send-month', userId, limits.sendsPerMonth, 30 * DAY)))
-    return `This key can send ${limits.sendsPerMonth} editions in 30 days.`
-  // Counted across accounts, so extra accounts do not buy extra mail to one address.
-  if (!(await take(env, 'send-recipient', recipient, perRecipient, DAY))) return recipientFull
-  return reserveGlobal(env)
+  const { sendsPerHour, sendsPerDay, sendsPerMonth } = accountLimits[access]
+  const steps: [string, string, number, number, string][] = [
+    [
+      'send-hour',
+      userId,
+      sendsPerHour,
+      HOUR,
+      `This key can send ${sendsPerHour} editions an hour. Try again next hour.`,
+    ],
+    [
+      'send-day',
+      userId,
+      sendsPerDay,
+      DAY,
+      `This key can send ${sendsPerDay} editions a day. The limit resets at 00:00 UTC.`,
+    ],
+    [
+      'send-month',
+      userId,
+      sendsPerMonth,
+      30 * DAY,
+      `This key can send ${sendsPerMonth} editions in 30 days.`,
+    ],
+    // Counted across accounts, so extra accounts do not buy extra mail to one address.
+    ['send-recipient', recipient, perRecipient, DAY, recipientFull],
+    ['send-all', 'all', dailyTotal(env), DAY, serviceFull],
+  ]
+  const taken: string[] = []
+  for (const [name, subject, limit, seconds, message] of steps) {
+    const bucket = await take(env, name, subject, limit, seconds)
+    if (!bucket) {
+      // Nothing is sent, so give back what this attempt took.
+      for (const used of taken)
+        await env.DB.prepare('UPDATE counters SET count=count-1 WHERE bucket=?').bind(used).run()
+      return message
+    }
+    taken.push(bucket)
+  }
+  return null
 }
 
 export async function reserveGlobal(env: Env) {

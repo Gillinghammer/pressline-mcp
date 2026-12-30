@@ -12,9 +12,9 @@ function fixture() {
   for (const name of readdirSync(folder).sort())
     db.exec(readFileSync(new URL(name, folder), 'utf8'))
   const env = {
-    POLAR_ACCESS_TOKEN: 'token',
-    POLAR_WEBHOOK_SECRET: 'fixture-secret',
-    POLAR_PRODUCT_ID: 'hosted',
+    POLAR_SANDBOX_WEBHOOK_SECRET: 'fixture-secret',
+    POLAR_SANDBOX_PRODUCT_ID: 'hosted',
+    POLAR_SANDBOX_CHECKOUT_LINK: 'https://sandbox-api.polar.sh/link',
     HASH_SECRET: 'fixture-hash',
     ADMIN_TOKEN: 'fixture-admin',
     TEST_RECIPIENT_ALLOWLIST: 'inbox@agentmail.to',
@@ -65,7 +65,7 @@ function fixture() {
   const polar = (
     data: object,
     type = 'subscription.active',
-    secret = env.POLAR_WEBHOOK_SECRET!,
+    secret = env.POLAR_WEBHOOK_SECRET ?? 'fixture-secret',
   ) => {
     const now = new Date()
     const id = 'event-' + ++events
@@ -80,6 +80,7 @@ function fixture() {
     env.POLAR_ENV = 'production'
     env.POLAR_PRODUCT_ID = 'real-product'
     env.POLAR_WEBHOOK_SECRET = 'real-secret'
+    env.POLAR_CHECKOUT_LINK = 'https://buy.polar.sh/polar_cl_x'
   }
   const lastUser = () => String(db.prepare('SELECT id FROM users ORDER BY rowid DESC').get()?.id)
   // A subscribed key with a verified Kindle, made the way production makes one.
@@ -203,11 +204,16 @@ it('opens real billing from configuration alone and refuses sandbox settings', a
   const billing = async () => (await (await request('/api/health')).json()).billing
   expect(await billing()).toBe('test')
   env.POLAR_ENV = 'production'
-  env.POLAR_PRODUCT_ID = 'fd39e099-51a9-4a9b-b9f5-e89e99440aa3'
   expect(await billing()).toBe('misconfigured')
-  expect((await polar({})).status).toBe(503)
   live()
-  delete env.POLAR_ACCESS_TOKEN
+  expect(await billing()).toBe('live')
+  // Any sandbox value in a production setting keeps billing closed.
+  env.POLAR_PRODUCT_ID = env.POLAR_SANDBOX_PRODUCT_ID
+  expect(await billing()).toBe('misconfigured')
+  live()
+  env.POLAR_WEBHOOK_SECRET = env.POLAR_SANDBOX_WEBHOOK_SECRET
+  expect(await billing()).toBe('misconfigured')
+  live()
   env.POLAR_CHECKOUT_LINK = 'https://sandbox-api.polar.sh/v1/checkout-links/x/redirect'
   expect(await billing()).toBe('misconfigured')
   expect(await (await request('/')).text()).toContain('id="waitlist"')
@@ -234,13 +240,8 @@ it('links checkout to the authenticated user and rejects forged or stale subscri
   live()
   const key = await issue('live')
   const user = lastUser()
-  const mock = vi.fn(async () => Response.json({ id: 'checkout', url: 'https://polar.sh/test' }))
-  vi.stubGlobal('fetch', mock)
-  expect((await request('/api/checkout', {}, key)).status).toBe(201)
-  expect(mock).toHaveBeenCalledWith(
-    'https://api.polar.sh/v1/checkouts/',
-    expect.objectContaining({ body: expect.stringContaining(user) }),
-  )
+  const { url } = await (await request('/api/checkout', {}, key)).json()
+  expect(new URL(url).searchParams.get('reference_id')).toBe(user)
   const send = async (status: string, time: number, secret = 'real-secret') => {
     const data = {
       type: 'subscription.updated',
@@ -266,6 +267,40 @@ it('links checkout to the authenticated user and rejects forged or stale subscri
   expect((await send('canceled', 3)).status).toBe(200)
   expect((await send('active', 2)).status).toBe(200)
   expect(await call(key, 'configure')).toMatchObject({ access: 'preview' })
+  db.close()
+})
+
+it('keeps paid subscriptions right while signups are closed and never trusts a sandbox signature', async () => {
+  const { db, env, call, issue, live, polar, lastUser } = fixture()
+  live()
+  const key = await issue('live')
+  const user_id = lastUser()
+  const event = { product_id: 'real-product', metadata: { user_id } }
+  const access = async () => (await call(key, 'configure')).access
+  // A production product ID signed with the sandbox secret is still a sandbox event.
+  const forged = { ...event, id: 'forged', status: 'active' }
+  await polar(forged, 'subscription.active', 'fixture-secret')
+  await polar({ ...forged, product_id: 'hosted' }, 'subscription.active', 'fixture-secret')
+  expect(await access()).toBe('preview')
+  env.POLAR_ENV = 'sandbox'
+  await polar({ ...event, id: 'paid', status: 'active' })
+  expect(await access()).toBe('paid')
+  await polar({ ...event, id: 'paid', status: 'canceled' }, 'subscription.revoked')
+  expect(await access()).toBe('preview')
+  db.close()
+})
+
+it('gives back the allowance when a shared limit refuses a send', async () => {
+  const { db, env, call, paid } = fixture()
+  env.EMAIL = { send: mail() }
+  env.DAILY_SEND_LIMIT = '1'
+  const keys = [await paid(), await paid()]
+  const results = await Promise.all(keys.map((key) => call(key, 'send_file', pdf)))
+  expect(results.filter((r) => r.isError)).toHaveLength(1)
+  const used = db
+    .prepare("SELECT sum(count) n FROM counters WHERE bucket LIKE 'send-month:%'")
+    .get()
+  expect(used?.n).toBe(1)
   db.close()
 })
 
@@ -364,6 +399,8 @@ it('keeps operator keys private and limited to test inboxes', async () => {
   const stranger = { kindle_email: 'reader@kindle.com' }
   expect((await request('/api/admin/operator-keys', stranger, 'fixture-admin')).status).toBe(400)
   const key = await operator()
+  const { url } = await (await request('/api/checkout', {}, key)).json()
+  expect(url).toContain('https://sandbox-api.polar.sh/link?reference_id=')
   expect(await call(key, 'send_file', pdf)).toMatchObject({ provider: 'cloudflare' })
   expect(send.mock.lastCall![0].to).toBe('inbox@agentmail.to')
   await call(key, 'configure', { kindle_email: 'reader@kindle.com' })
@@ -473,7 +510,6 @@ it('links a campaign visit to the key, checkout, purchase and first send', async
   expect((await request('/api/checkout/status?checkout_id=x')).status).toBe(400)
   live()
   const key = await create(spring)
-  vi.stubGlobal('fetch', async () => Response.json({ id: 'c', url: 'https://polar.sh/c' }))
   await request('/api/checkout', {}, key)
   await pay('real-sub', 'real-product')
   await pay('real-sub', 'real-product')

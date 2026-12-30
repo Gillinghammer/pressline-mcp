@@ -24,10 +24,12 @@ TEST_RECIPIENT_ALLOWLIST = "grokbot-colin@agentmail.to"
 # Most emails the whole service sends in one UTC day.
 DAILY_SEND_LIMIT = "500"
 # "sandbox" is test mode: nobody can pay, and public keys only build previews. The steps for
-# "production" are in README.md. POLAR_CHECKOUT_LINK, POLAR_WEBHOOK_SECRET, HASH_SECRET and
-# ADMIN_TOKEN are set with `wrangler secret put`.
+# "production" are in README.md. Checkout links and webhook secrets are set with
+# `wrangler secret put`, along with HASH_SECRET and ADMIN_TOKEN.
 POLAR_ENV = "sandbox"
-POLAR_PRODUCT_ID = "fd39e099-51a9-4a9b-b9f5-e89e99440aa3"
+# The product in Polar production. Never put a sandbox value here.
+POLAR_PRODUCT_ID = ""
+POLAR_SANDBOX_PRODUCT_ID = "fd39e099-51a9-4a9b-b9f5-e89e99440aa3"
 
 # Deletes expired rate limit counters once a day.
 [triggers]

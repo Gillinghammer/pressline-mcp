@@ -34,18 +34,18 @@ Limits, which live in `src/limits.ts`:
 
 Set secrets with `npx wrangler secret put NAME`. Everything else is under `[vars]` in `wrangler.toml`.
 
-| Name                                     | Kind   | Use                                                                       |
-| ---------------------------------------- | ------ | ------------------------------------------------------------------------- |
-| `HASH_SECRET`                            | Secret | Required. Keys the hashes in limit counters and verification codes        |
-| `ADMIN_TOKEN`                            | Secret | Protects `/api/admin`. Without it those routes return 404                 |
-| `POLAR_ENV`                              | Var    | `sandbox` or `production`                                                 |
-| `POLAR_PRODUCT_ID`                       | Var    | The $5 a month product                                                    |
-| `POLAR_WEBHOOK_SECRET`                   | Secret | Signing secret of the Polar webhook                                       |
-| `POLAR_CHECKOUT_LINK`                    | Secret | Checkout Link for the product. Not needed if you set `POLAR_ACCESS_TOKEN` |
-| `POLAR_ACCESS_TOKEN`                     | Secret | Optional. Creates checkout sessions through the API instead of the link   |
-| `X_PIXEL_ID`                             | Var    | Turns on the X Pixel and its consent notice                               |
-| `X_LEAD_EVENT_ID`, `X_PURCHASE_EVENT_ID` | Var    | Event IDs from X Events Manager, such as `tw-abc12-def34`                 |
-| `FROM_EMAIL`, `FROM_NAME`                | Var    | The sender. Onboard the domain to Cloudflare Email Sending first          |
+| Name                                                                                      | Kind                | Use                                                                          |
+| ----------------------------------------------------------------------------------------- | ------------------- | ---------------------------------------------------------------------------- |
+| `HASH_SECRET`                                                                             | Secret              | Required. Keys the hashes in limit counters and verification codes           |
+| `ADMIN_TOKEN`                                                                             | Secret              | Protects `/api/admin`. Without it those routes return 404                    |
+| `POLAR_ENV`                                                                               | Var                 | `sandbox` or `production`                                                    |
+| `POLAR_PRODUCT_ID`                                                                        | Var                 | The $5 a month product in Polar production                                   |
+| `POLAR_WEBHOOK_SECRET`                                                                    | Secret              | Signing secret of the production webhook                                     |
+| `POLAR_CHECKOUT_LINK`                                                                     | Secret              | Production Checkout Link for that product                                    |
+| `POLAR_SANDBOX_PRODUCT_ID`, `POLAR_SANDBOX_WEBHOOK_SECRET`, `POLAR_SANDBOX_CHECKOUT_LINK` | Var, Secret, Secret | Optional. The same three for Polar Sandbox. Operator keys use them for tests |
+| `X_PIXEL_ID`                                                                              | Var                 | Turns on the X Pixel and its consent notice                                  |
+| `X_LEAD_EVENT_ID`, `X_PURCHASE_EVENT_ID`                                                  | Var                 | Event IDs from X Events Manager, such as `tw-abc12-def34`                    |
+| `FROM_EMAIL`, `FROM_NAME`                                                                 | Var                 | The sender. Onboard the domain to Cloudflare Email Sending first             |
 
 Without the `EMAIL` binding, the Worker falls back to AgentMail (`AGENTMAIL_API_KEY`, `AGENTMAIL_INBOX_ID`) or Resend (`RESEND_API_KEY`, `RESEND_FROM_EMAIL`).
 
@@ -56,7 +56,7 @@ Until you do this, the site shows a waitlist and nobody can pay.
 1. In Polar production, create a $5 a month product and copy its ID.
 2. Create a Checkout Link for that product only. Set its success URL to `https://presslinemcp.com/?checkout=success&checkout_id={CHECKOUT_ID}`. Do not add a free trial unless you want trial accounts to send.
 3. Add a webhook to `https://presslinemcp.com/api/webhooks/polar` in Raw format. Select every `subscription.*` event. Copy its secret.
-4. Set the two secrets. The second one replaces the sandbox value.
+4. Set the two production secrets. Leave the `POLAR_SANDBOX_` settings as they are.
 
    ```sh
    npx wrangler secret put POLAR_CHECKOUT_LINK
@@ -67,7 +67,7 @@ Until you do this, the site shows a waitlist and nobody can pay.
 6. Run `curl https://presslinemcp.com/api/health`. It should say `"billing":"live"`. If it says `misconfigured`, a setting is missing or still belongs to the sandbox. The site keeps the waitlist up until that is fixed.
 7. Buy one subscription with a real card. Check that `configure` reports `"access":"paid"`. Then revoke the subscription in Polar and refund it.
 
-To close signups again, set `POLAR_ENV` back to `sandbox` and deploy. Keys that already paid keep working, but the Worker ignores Polar's updates while it is closed, so a cancellation in that time does not stop a key.
+To close signups again, set `POLAR_ENV` back to `sandbox` and deploy. Leave the production product and secrets in place. Keys that already paid keep working, and their renewals and cancellations still arrive. An event belongs to the environment whose secret signed it, whatever `POLAR_ENV` says.
 
 ## Campaign attribution
 

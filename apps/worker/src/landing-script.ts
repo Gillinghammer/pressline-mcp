@@ -328,9 +328,19 @@ export const clientScript = `
       })
       const result = await response.json()
       if (!response.ok) throw new Error(result.error)
-      if (tab) tab.location = result.url
-      else location.assign(result.url)
-      tell('Checkout is open in a new tab. Keep this page until you have saved your key.')
+      if (tab) {
+        tab.location = result.url
+        tell('Checkout is open in a new tab. Keep this page until you have saved your key.')
+        return
+      }
+      /* The popup was blocked. Never leave this page, because it holds the only copy of the key. */
+      const link = document.createElement('a')
+      link.href = result.url
+      link.target = '_blank'
+      link.rel = 'noopener'
+      link.textContent = 'Open checkout'
+      tell('Save your key first. ')
+      $('#checkout-status').append(link)
     } catch {
       if (tab) tab.close()
       tell('Checkout did not open. Try again in a minute.', true)

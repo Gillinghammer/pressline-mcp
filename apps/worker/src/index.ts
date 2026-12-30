@@ -140,9 +140,9 @@ async function route(request: Request, env: Env) {
       if (burst && !burst.success)
         throw new HttpError(429, 'Too many requests for this key. Try again in a minute.')
       if (pathname === '/mcp') return mcp(request, user, env)
-      const session = await checkout(env, user, origin)
+      const url = checkout(env, user)
       await note(env, user.id, 'checkout')
-      return json(session, 201)
+      return json({ url }, 201)
     }
     default:
       return json({ error: 'Not found' }, 404)
