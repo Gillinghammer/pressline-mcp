@@ -53,21 +53,20 @@ Without the `EMAIL` binding, the Worker falls back to AgentMail (`AGENTMAIL_API_
 
 Until you do this, the site shows a waitlist and nobody can pay.
 
-First get your Polar organization approved. In the production dashboard, open **Finance → Account**, finish the checklist and choose **Submit for review**. Until Polar approves it, the checkout page says "Payments are currently unavailable" and its button is disabled. `/api/health` cannot see this, so do not go past step 4 until a new visit to the Checkout Link shows a working button.
-
 1. In Polar production, create a $5 a month product and copy its ID.
 2. Create a Checkout Link for that product only. Set its success URL to `https://presslinemcp.com/?checkout=success&checkout_id={CHECKOUT_ID}`. Do not add a free trial unless you want trial accounts to send.
 3. Add a webhook to `https://presslinemcp.com/api/webhooks/polar` in Raw format. Select API version `2026-10` and every `subscription.*` event. Copy its `whsec_` secret as it is. Polar shows it only once.
-4. Set the two production secrets. Leave the `POLAR_SANDBOX_` settings as they are.
+4. Get your Polar organization approved. In the production dashboard, open **Finance → Account**, finish the checklist and choose **Submit for review**. Then open the Checkout Link in a browser. If it says "Payments are currently unavailable" and the button is disabled, stop here. The site cannot detect this, so opening billing would send visitors to a checkout that does not work.
+5. Set the two production secrets. Leave the `POLAR_SANDBOX_` settings as they are.
 
    ```sh
    npx wrangler secret put POLAR_LIVE_CHECKOUT_LINK
    npx wrangler secret put POLAR_LIVE_WEBHOOK_SECRET
    ```
 
-5. In `wrangler.toml`, set `POLAR_ENV = "production"` and `POLAR_LIVE_PRODUCT_ID` to the new ID. Then run `npm run build && npm run deploy -w @pressline/worker` at the repository root.
-6. Run `curl https://presslinemcp.com/api/health`. It should say `"billing":"live"`. If it says `misconfigured`, a setting is missing or still belongs to the sandbox. The site keeps the waitlist up until that is fixed.
-7. Buy one subscription with a real card. Check that `configure` reports `"access":"paid"`. Then revoke the subscription in Polar and refund it.
+6. In `wrangler.toml`, set `POLAR_ENV = "production"` and `POLAR_LIVE_PRODUCT_ID` to the new ID. Then run `npm run build && npm run deploy -w @pressline/worker` at the repository root.
+7. Run `curl https://presslinemcp.com/api/health`. It should say `"billing":"live"`. If it says `misconfigured`, a setting is missing or still belongs to the sandbox. The site keeps the waitlist up until that is fixed.
+8. Buy one subscription with a real card. Check that `configure` reports `"access":"paid"`. Then revoke the subscription in Polar and refund it.
 
 To close signups again, delete the Checkout Link in Polar, because a link someone saved still takes payments. Then set `POLAR_ENV` back to `sandbox` and deploy. Leave the production product and secrets in place. Keys that already paid keep working, and their renewals and cancellations still arrive. An event belongs to the environment whose secret signed it, whatever `POLAR_ENV` says.
 

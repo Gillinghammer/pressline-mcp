@@ -328,6 +328,7 @@ npx wrangler d1 create pressline-db
 - `namespace_id` under `[[ratelimits]]`: numbers you do not use in another Worker
 - `POLAR_SANDBOX_PRODUCT_ID` and, when you open billing, `POLAR_LIVE_PRODUCT_ID`: your own products
 - The operator name, contact address and policies in `src/legal.ts` and `src/page.ts`
+- `site` in `src/page.ts`: your own address, which link previews point to. `npm run share-card` redraws the image
 
 Then set the two required secrets, create the tables and deploy. Use a long random value for each, such as the output of `openssl rand -hex 32`.
 
