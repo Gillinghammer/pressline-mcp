@@ -651,21 +651,22 @@ it('sets up with one prompt to paste', async () => {
     // The assistant asks for the Kindle address, and nobody copies a key.
     expect(install).not.toMatch(/<form|<input|Bearer|YOUR_API_KEY/)
     expect(page).not.toMatch(/key-form|\/api\/keys|\/api\/checkout'|#step-|YOUR_API_KEY/)
-    expect(install).toContain('Your assistant walks you through the rest.')
-
-    expect(install).toContain('Paste this into your AI assistant</h2>')
+    expect(install).toContain('Paste it into your AI assistant. It walks you through the rest.')
     expect(install).toContain('Customize &gt; Connectors &gt; Add &gt; Add custom connector')
     expect(install.includes('Sending is not open yet')).toBe(billing === 'closed')
 
-    // One prompt with one labeled copy button, and no tabs.
+    // One prompt with one copy button, and no tabs. The prompt stays closed until asked for.
     expect(page).not.toMatch(/role="?tab|cursor:\/\//)
-    expect(install.match(/<pre>/g)).toHaveLength(1)
+    expect(install.match(/<pre\b/g)).toHaveLength(1)
+    expect(install).toMatch(
+      /<details class="code">\n<summary>Show prompt<\/summary>\n<pre id="install-prompt">/,
+    )
     expect(install.match(/<button[^>]*>.*?<\/button>/g)).toEqual([
-      '<button type="button" class="btn small" data-copy>Copy<span class="vh"> the install prompt</span></button>',
+      '<button type="button" class="btn solid copy" data-copy="install-prompt">Copy install prompt</button>',
     ])
     expect(page).toContain('id="copy-status" role="status"')
     // What the button copies: the text of the <pre>.
-    const prompt = /<pre>(.*?)<\/pre>/s
+    const prompt = /<pre id="install-prompt">(.*?)<\/pre>/s
       .exec(install)![1]
       .replace(/<[^>]*>/g, '')
       .replaceAll('&lt;', '<')

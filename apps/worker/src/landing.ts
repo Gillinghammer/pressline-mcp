@@ -70,11 +70,6 @@ const wrapped = (text: string) =>
     const indent = /^[A-Z]/.test(line) ? 0 : length + 2
     return `<span class="line" style="padding-left:${indent}ch;text-indent:-${indent}ch">${words}</span>`
   })
-const code = (title: string, what: string, text: string) =>
-  `<div class="code">
-<div class="where"><span>${title}</span><button type="button" class="btn small" data-copy>Copy<span class="vh"> ${what}</span></button></div>
-<pre>${wrapped(text)}</pre>
-</div>`
 /** People paste this into their assistant, so it speaks to the assistant for them. */
 const installPrompt = (
   address: string,
@@ -100,16 +95,20 @@ const setUp = ({ origin, open }: LandingOptions) => {
   const address = origin + '/mcp'
   return `<section class="wrap sec" id="install">
 <div class="split">
-<h2>Paste this into your AI assistant</h2>
+<h2>Set it up</h2>
 <div>
 ${
   open
     ? ''
     : '<p class="soon"><b>Sending is not open yet.</b> You can connect now and get a test book on your Kindle. <a href="#waitlist">Join the waitlist</a> and we will email you when you can send your own articles.</p>'
 }
-${code('Install prompt', 'the install prompt', installPrompt(address))}
-<p class="fine after">In Claude, go to Customize &gt; Connectors &gt; Add &gt; Add custom connector and paste <code>${address}</code> (or Settings &gt; Connectors).</p>
-<p class="rest">Your assistant walks you through the rest.</p>
+<button type="button" class="btn solid copy" data-copy="install-prompt">Copy install prompt</button>
+<p class="then">Paste it into your AI assistant. It walks you through the rest.</p>
+<details class="code">
+<summary>Show prompt</summary>
+<pre id="install-prompt">${wrapped(installPrompt(address))}</pre>
+</details>
+<p class="fine">Or in Claude: Customize &gt; Connectors &gt; Add &gt; Add custom connector. Paste <code>${address}</code></p>
 </div>
 </div>
 </section>`

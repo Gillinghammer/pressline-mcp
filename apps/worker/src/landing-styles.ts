@@ -43,8 +43,6 @@ label,dt{display:block;font-weight:600}
 .btn{display:inline-flex;align-items:center;justify-content:center;min-height:3.25rem;padding:.6rem 1.4rem;font:600 1.0625rem/1.2 var(--sans);border:2px solid var(--ink);border-radius:8px;background:var(--ground);color:var(--ink);text-decoration:none;text-align:center;text-wrap:balance;cursor:pointer}
 .btn.solid,.btn:active{background:var(--ink);color:var(--ground)}
 .btn.solid:active{background:var(--ground);color:var(--ink)}
-.btn.small{min-height:2.75rem;min-width:5.5rem;padding:.4rem .75rem;font-size:.9375rem;border-radius:6px}
-.btn.small:focus-visible{outline-offset:2px}
 .btn:disabled{cursor:progress}
 .plain{padding:0;border:0;background:none;color:inherit;font:inherit;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:.2em;cursor:pointer}
 .plain:hover{text-decoration-thickness:2px}
@@ -82,8 +80,12 @@ input::placeholder{color:#666;opacity:1}
 .step .said{margin-top:.75rem;font-weight:600}
 .step .said:empty{margin:0}
 .said.error{border-left:4px solid;padding-left:.75rem}
-.code{border:2px solid;border-radius:8px;overflow:hidden}
-.where{display:flex;align-items:center;justify-content:space-between;gap:.75rem;padding:.35rem .35rem .35rem 1rem;border-bottom:2px solid;font-size:.9375rem;line-height:1.3;overflow-wrap:anywhere}
+/* The width holds while the label changes to Copied. */
+.copy{min-width:15rem}
+.then{margin-top:.75rem}
+.code summary{width:fit-content;padding:.65rem .5rem;margin-left:-.5rem;font-weight:600;cursor:pointer}
+.code summary:focus-visible{outline-offset:-3px}
+.code pre{margin-bottom:.75rem;border:2px solid;border-radius:8px}
 pre{padding:1rem;font:400 .875rem/1.65 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
 /* Wrapped code keeps its indent and breaks between words, never inside a flag such as --header. */
 .line{display:block}
@@ -92,8 +94,6 @@ pre{padding:1rem;font:400 .875rem/1.65 var(--mono);white-space:pre-wrap;overflow
 .soon{background:var(--ink);color:var(--ground);border-radius:8px;margin-bottom:1rem;padding:1.1rem}
 .soon a{color:inherit}
 .soon :focus-visible{outline-color:var(--ground)}
-.after{margin-top:1rem}
-.rest{margin-top:.75rem;font-weight:600}
 .price{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:1rem 2rem;padding:clamp(1.25rem,2.5vw,2rem) clamp(1.125rem,3vw,2.5rem)}
 .price b{display:inline-block;margin-right:1rem;text-wrap:balance;font:600 clamp(1.75rem,3.6vw,3rem)/1.05 var(--serif);letter-spacing:-.012em}
 .price span{display:inline-block}
@@ -151,8 +151,7 @@ pre{padding:1rem;font:400 .875rem/1.65 var(--mono);white-space:pre-wrap;overflow
   .bar nav{column-gap:clamp(.75rem,4vw,1.25rem);font-size:clamp(.9375rem,4.2vw,1rem)}
   .acts .btn{flex:1 1 10rem;padding-inline:.75rem}
   .price .btn,.row .btn{width:100%}
-  .where{font-size:.875rem}
-  .btn.small{min-width:4.5rem;padding-inline:.4rem}
+  .copy{width:100%}
 }
 @media (hover:hover){
   .btn:hover{background:var(--ink);color:var(--ground)}

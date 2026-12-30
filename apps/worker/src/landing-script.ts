@@ -186,24 +186,28 @@ export const clientScript = `
   strip.addEventListener('scroll', settle, { passive: true })
   new ResizeObserver(settle).observe(strip)
 
-  /* Copy buttons read the code next to them. */
+  /* A copy button names the text it copies, which can be inside a closed disclosure. */
   $$('[data-copy]').forEach((button) => {
-    const label = button.firstChild
+    const label = button.textContent
     const report = $('#copy-status')
     let timer
     button.onclick = async () => {
-      const source = $('pre', button.closest('.code'))
+      const source = document.getElementById(button.dataset.copy)
+      let said = 'Copied'
       try {
         await navigator.clipboard.writeText(source.textContent)
-        label.data = 'Copied'
       } catch {
+        /* Show the text, so the visitor can copy the selection by hand. */
+        const box = source.closest('details')
+        if (box) box.open = true
         getSelection().selectAllChildren(source)
-        label.data = 'Selected'
+        said = 'Selected'
       }
-      report.textContent = label.data
+      button.textContent = said
+      report.textContent = said
       clearTimeout(timer)
       timer = setTimeout(() => {
-        label.data = 'Copy'
+        button.textContent = label
         report.textContent = ''
       }, 1600)
     }
