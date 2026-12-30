@@ -118,3 +118,14 @@ it('opens a daily issue with a dated lead story, then linked contents and articl
   expect(spine).toEqual(['cover.xhtml', 'nav.xhtml', 'article-01.xhtml', 'article-02.xhtml'])
   expect(strFromU8(files['OEBPS/nav.xhtml'])).toContain('article-02.xhtml')
 })
+
+it('does not end the lead story summary at a shortened month', async () => {
+  const lead = markdownToArticle({
+    title: 'Snow',
+    content: 'Snow covers the shore of the big lake in this Dec. 16 photo. More follows.',
+  })
+  const files = unzipSync(await buildDigestEpub([lead], { issueNumber: 1 }))
+  const words = strFromU8(files['OEBPS/images/cover.svg']).replace(/<[^>]*>/g, ' ')
+  expect(words.replace(/\s+/g, ' ')).toContain('Dec. 16 photo. ')
+  expect(words).not.toContain('More')
+})

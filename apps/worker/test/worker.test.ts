@@ -2,8 +2,9 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
 import worker from '../src/index.js'
 import type { Env } from '../src/env.js'
-import { specimen } from '../src/specimen.js'
-import { fingerprint } from '../../../scripts/build-specimen.mjs'
+import { landing } from '../src/landing.js'
+import { gallery } from '../src/gallery.js'
+import { fingerprint } from '../../../scripts/build-gallery.mjs'
 import { fixture } from './fixture.js'
 
 const amazon = 'https://www.amazon.com/hz/mycd/myx#/home/settings/pdoc'
@@ -609,12 +610,13 @@ it('keeps the public copy plain, gray and true to the prices', async () => {
     const page = await (await request('/')).text()
     expect(page).toMatch(/<meta name="description" content="[^"]*Substacks[^"]*every morning/)
     const text = page.slice(page.indexOf('<main')).replace(/<script.*?<\/script>/gs, '')
-    for (const claim of ['$5 a month or $50 a year', '17%', 'Substacks', 'every morning'])
-      expect(text).toContain(claim)
+    expect(text).toContain('$5 a month or $50 a year')
     expect(text.includes('Billing opens soon')).toBe(billing === 'closed')
-    // Only test books are mailed until billing opens, so the page may not promise a paper yet.
-    expect(text).toContain('Your daily Kindle newspaper')
-    expect(text.includes('Daily papers start when sending opens')).toBe(billing === 'closed')
+    // Only test books are mailed until billing opens, so the page has to say so.
+    expect(text.includes('Sending is not open yet')).toBe(billing === 'closed')
+    expect(text.match(/<h1>/g)).toHaveLength(1)
+    // An earlier version showed this post. We are not sure we may.
+    expect(page).not.toMatch(/Wait But Why|waitbutwhy|Tim Urban/i)
     // Technical words belong in the developers section. Addresses to copy are left out here.
     const main = text
       .slice(0, text.indexOf('id="developers"'))
@@ -638,36 +640,47 @@ it('keeps the public copy plain, gray and true to the prices', async () => {
   db.close()
 })
 
-it('makes adding the connector the only setup step', async () => {
+it('sets up with one prompt to paste', async () => {
   const { db, request, live } = fixture()
   for (const billing of ['closed', 'open']) {
     if (billing === 'open') live()
     const page = await (await request('/')).text()
     const start = page.indexOf('id="install"')
-    const install = page.slice(start, page.indexOf('id="newspaper"'))
+    const install = page.slice(start, page.indexOf('id="pricing"'))
     expect(start).toBeGreaterThan(0)
     // The assistant asks for the Kindle address, and nobody copies a key.
     expect(install).not.toMatch(/<form|<input|Bearer|YOUR_API_KEY/)
     expect(page).not.toMatch(/key-form|\/api\/keys|\/api\/checkout'|#step-|YOUR_API_KEY/)
     expect(install).toContain('Your assistant walks you through the rest.')
 
-    // Each tab opens its own panel, and only the first starts open.
-    const tabs = [
-      ...install.matchAll(/aria-controls="([^"]+)" aria-selected="(\w+)"[^>]*>([^<]+)/g),
-    ]
-    expect(tabs.map(([, , selected, name]) => [name, selected])).toEqual([
-      ['Claude Desktop', 'true'],
-      ['claude.ai', 'false'],
-      ['Claude Code', 'false'],
-      ['Cursor', 'false'],
-      ['Codex', 'false'],
+    expect(install).toContain('Paste this into your AI assistant</h2>')
+    expect(install).toContain('Customize &gt; Connectors &gt; Add &gt; Add custom connector')
+    expect(install.includes('Sending is not open yet')).toBe(billing === 'closed')
+
+    // One prompt with one labeled copy button, and no tabs.
+    expect(page).not.toMatch(/role="?tab|cursor:\/\//)
+    expect(install.match(/<pre>/g)).toHaveLength(1)
+    expect(install.match(/<button[^>]*>.*?<\/button>/g)).toEqual([
+      '<button type="button" class="btn small" data-copy>Copy<span class="vh"> the install prompt</span></button>',
     ])
-    const panels = [...install.matchAll(/id="([^"]+)" role="tabpanel"[^>]*?( hidden)?>/g)]
-    expect(panels.map(([, id, hidden]) => [id, !hidden])).toEqual(
-      tabs.map(([, id, selected]) => [id, selected === 'true']),
-    )
-    const config = /cursor:\/\/[^"]*config=([^"]+)/.exec(install)![1]
-    expect(JSON.parse(atob(decodeURIComponent(config))).url).toMatch(/^https?:\/\/[^/]+\/mcp$/)
+    expect(page).toContain('id="copy-status" role="status"')
+    // What the button copies: the text of the <pre>.
+    const prompt = /<pre>(.*?)<\/pre>/s
+      .exec(install)![1]
+      .replace(/<[^>]*>/g, '')
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&amp;', '&')
+    const address = /https?:\/\/\S+\/mcp/.exec(prompt)![0]
+    const lines = prompt.split('\n').map((line) => line.trim())
+    expect(lines).toContain(`claude mcp add --scope user --transport http pressline ${address}`)
+    expect(lines).toContain(`codex mcp add pressline --url ${address}`)
+    expect(JSON.parse(lines.find((line) => line.startsWith('{'))!)).toEqual({
+      mcpServers: { pressline: { url: address } },
+    })
+    expect(prompt).toContain('start a new chat or reconnect')
+    expect(prompt).toContain('check_setup')
+    expect(prompt).not.toMatch(/[\u2013\u2014]/)
 
     // Links within the page all lead somewhere.
     for (const [, id] of page.matchAll(/href="#([\w-]+)"/g))
@@ -676,19 +689,20 @@ it('makes adding the connector the only setup step', async () => {
   db.close()
 })
 
+it('gives the secure address to copy even when the page is opened over http', async () => {
+  const options = { open: true, askFirst: false, pixel: false }
+  const page = await landing({ ...options, origin: 'http://presslinemcp.com' }).text()
+  expect(page).toContain('https://presslinemcp.com/mcp')
+  expect(page).not.toContain('http://presslinemcp.com')
+  expect(await landing({ ...options, origin: 'http://localhost:8787' }).text()).toContain(
+    'http://localhost:8787/mcp',
+  )
+})
+
 it('describes the email sign-in in the privacy policy and terms', async () => {
   const { db, request } = fixture()
   for (const path of ['/privacy', '/terms'])
     expect(await (await request(path)).text()).toMatch(/sign-in link/)
-  db.close()
-})
-
-it('shows a newspaper cover in the grays of an e-ink screen', async () => {
-  const { db, request } = fixture()
-  const page = await (await request('/')).text()
-  expect(page).toMatch(/src="\/newspaper\.png" width="720" height="960"[^>]* alt="[^"]{40,}"/)
-  const png = readFileSync(new URL('../public/newspaper.png', import.meta.url))
-  expect([png.readUInt32BE(16), png.readUInt32BE(20), png[24], png[25]]).toEqual([720, 960, 4, 0])
   db.close()
 })
 
@@ -748,21 +762,26 @@ it('serves the landing page with a nonce policy and loads the X tag only when co
   db.close()
 })
 
-it('keeps the landing page specimen in step with the EPUB builder', async () => {
-  // Run `npm run specimen` if this fails.
-  expect(specimen.built).toBe(await fingerprint())
+it('shows a gallery of real Kindle pages, in step with the EPUB builder', async () => {
+  // Run `npm run gallery` if this fails.
+  expect(gallery.built).toBe(await fingerprint())
   const { db, request } = fixture()
   const page = await (await request('/')).text()
-  expect(page).toContain(`href="${specimen.post}"`)
-  const folder = new URL('../public/specimen/', import.meta.url)
-  const names = specimen.pages.map((_, i) => `${i + 1}.png`)
-  expect(new Set(readdirSync(folder))).toEqual(new Set(names))
-  specimen.pages.forEach((alt, i) => {
-    expect(page).toContain(`src="/specimen/${names[i]}" width="728" height="970" alt="${alt}"`)
-    const png = readFileSync(new URL(names[i], folder))
+  const folder = new URL('../public/gallery/', import.meta.url)
+  expect(readdirSync(folder).sort()).toEqual(gallery.tiles.map(({ id }) => id + '.png').sort())
+  expect(gallery.tiles.length).toBeGreaterThanOrEqual(7)
+  for (const { id, label, alt } of gallery.tiles) {
+    expect(label.split(' ').length).toBeLessThanOrEqual(3)
+    expect(alt.length).toBeGreaterThan(40)
+    expect(page).toContain(`src="/gallery/${id}.png" width="728" height="970" alt="${alt}"`)
+    expect(page).toContain(`<figcaption>${label}</figcaption>`)
+    const png = readFileSync(new URL(id + '.png', folder))
     // The size, then 4 bits a pixel and color type 0: the 16 grays of an e-ink screen.
     expect([png.readUInt32BE(16), png.readUInt32BE(20), png[24], png[25]]).toEqual([728, 970, 4, 0])
-  })
+  }
+  // The license of the Substack post asks for its author, a link and the license.
+  const { url, author, license, licenseUrl } = gallery.credit
+  expect(page).toContain(`<a href="${url}">${author}</a>, <a href="${licenseUrl}">${license}</a>`)
   db.close()
 })
 

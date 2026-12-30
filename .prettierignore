@@ -1,4 +1,4 @@
 dist
 .wrangler
 package-lock.json
-apps/worker/src/specimen.ts
+apps/worker/src/gallery.ts

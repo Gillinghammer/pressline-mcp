@@ -46,7 +46,8 @@ function summary(article: Article) {
     )
     copy = paragraphs.find((p) => p.length >= 20) || document.body.textContent?.trim() || copy
   }
-  return copy.replace(/\s+/g, ' ').match(/^.{40,220}?[.!?](?= |$)/u)?.[0] || copy
+  // A period before a number, as in "Dec. 16", does not end the sentence.
+  return copy.replace(/\s+/g, ' ').match(/^.{40,220}?[.!?](?= (?!\d)|$)/u)?.[0] || copy
 }
 
 export function newspaperCover(title: string, date: Date, issue: number, articles: Article[]) {

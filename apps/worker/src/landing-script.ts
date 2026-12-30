@@ -149,64 +149,42 @@ export const clientScript = `
   }
   if (!paidNotice.hidden && checkoutId) confirmPurchase(12)
 
-  /* The Kindle turns its own pages. It stops when someone takes over and while it is out of sight. */
-  const screen = $('.screen')
-  const pages = $$('img', screen)
-  const play = $('#play')
+  /* On a phone the gallery is a row to swipe. The buttons and arrow keys move it one page. */
+  const strip = $('#strip')
+  const tiles = $$('li', strip)
+  const [previous, next] = [$('#previous'), $('#next')]
   const calm = matchMedia('(prefers-reduced-motion: reduce)')
-  let page = 0
-  let playing = false
-  let inView = false
-  let turning
-  const wait = () => {
-    clearTimeout(turning)
-    if (playing && inView && !document.hidden)
-      turning = setTimeout(() => turn(1), page < 2 ? 2000 : 3500)
+  /* The shadows stick out of the grid a little, so ask whether it scrolls at all. */
+  const end = () =>
+    getComputedStyle(strip).overflowX === 'auto' ? strip.scrollWidth - strip.clientWidth : 0
+  /* Where each page sits when it is the first one in view. */
+  const stops = () => tiles.map((tile) => Math.min(tile.offsetLeft - tiles[0].offsetLeft, end()))
+  const now = () => {
+    const places = stops().map((left) => Math.abs(left - strip.scrollLeft))
+    return places.indexOf(Math.min(...places))
   }
-  const setPlaying = (on) => {
-    playing = on
-    play.setAttribute('aria-label', on ? 'Pause' : 'Play')
-    $('path', play).setAttribute('d', on ? 'M6.5 4 V16 M13.5 4 V16' : 'M6 3.5 L15.5 10 L6 16.5 Z')
-    wait()
+  const turn = (step) => {
+    const at = Math.max(0, Math.min(tiles.length - 1, now() + step))
+    strip.scrollTo({ left: stops()[at], behavior: calm.matches ? 'auto' : 'smooth' })
   }
-  async function turn(step) {
-    clearTimeout(turning)
-    page = (page + step + pages.length) % pages.length
-    const leaf = pages[page]
-    /* The old page stays up until the new picture is ready. */
-    await leaf.decode().catch(() => {})
-    if (leaf !== pages[page]) return
-    screen.classList.toggle('back', step < 0)
-    screen.classList.add('turned')
-    pages.forEach((other) => other.classList.toggle('open', other === leaf))
-    wait()
+  /* aria-disabled keeps the focus on a button that has nowhere left to go. */
+  const settle = () => {
+    previous.setAttribute('aria-disabled', strip.scrollLeft < 2)
+    next.setAttribute('aria-disabled', strip.scrollLeft > end() - 2)
+    /* The grid does not scroll, so it needs no stop for the Tab key. */
+    if (end() > 1) strip.tabIndex = 0
+    else strip.removeAttribute('tabindex')
   }
-  const turnByHand = async (step) => {
-    setPlaying(false)
-    await turn(step)
-    $('#page-status').textContent = pages[page].alt
+  previous.onclick = () => turn(-1)
+  next.onclick = () => turn(1)
+  strip.onkeydown = (event) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key]
+    if (!step || end() < 2) return
+    event.preventDefault()
+    turn(step)
   }
-  $('#next').onclick = () => turnByHand(1)
-  $('#previous').onclick = () => turnByHand(-1)
-  screen.onclick = (event) => {
-    const box = screen.getBoundingClientRect()
-    turnByHand(event.clientX - box.left < box.width * 0.4 ? -1 : 1)
-  }
-  $('.chin').onkeydown = (event) => {
-    if (event.key === 'ArrowRight') turnByHand(1)
-    else if (event.key === 'ArrowLeft') turnByHand(-1)
-  }
-  play.onclick = () => {
-    setPlaying(!playing)
-    if (playing) turn(1)
-  }
-  calm.onchange = () => calm.matches && setPlaying(false)
-  document.addEventListener('visibilitychange', wait)
-  new IntersectionObserver((entries) => {
-    inView = entries.at(-1).isIntersecting
-    wait()
-  }, { threshold: 0.25 }).observe(screen)
-  setPlaying(!calm.matches)
+  strip.addEventListener('scroll', settle, { passive: true })
+  new ResizeObserver(settle).observe(strip)
 
   /* Copy buttons read the code next to them. */
   $$('[data-copy]').forEach((button) => {
@@ -214,7 +192,7 @@ export const clientScript = `
     const report = $('#copy-status')
     let timer
     button.onclick = async () => {
-      const source = $('pre, code', button.closest('.code, .paste'))
+      const source = $('pre', button.closest('.code'))
       try {
         await navigator.clipboard.writeText(source.textContent)
         label.data = 'Copied'
@@ -230,34 +208,6 @@ export const clientScript = `
       }, 1600)
     }
   })
-
-  /* Tabs for each assistant. */
-  const tabs = $$('[role=tab]')
-  const select = (tab) =>
-    tabs.forEach((other) => {
-      const chosen = other === tab
-      other.setAttribute('aria-selected', String(chosen))
-      other.tabIndex = chosen ? 0 : -1
-      $('#' + other.getAttribute('aria-controls')).hidden = !chosen
-    })
-  tabs.forEach((tab, i) => {
-    tab.onclick = () => select(tab)
-    tab.onkeydown = (event) => {
-      const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: -1 }[event.key]
-      if (to === undefined) return
-      event.preventDefault()
-      const other = tabs.at(to % tabs.length)
-      other.focus()
-      select(other)
-    }
-  })
-
-  /* The setup code for running it yourself. */
-  const picker = $('#client')
-  picker.onchange = () =>
-    $$('[data-setup]').forEach((el) => (el.hidden = el.dataset.setup !== picker.value))
-  /* Some browsers restore an earlier choice when the page reloads. */
-  picker.onchange()
 
   const teller = (el) => (text, error) => {
     el.textContent = text

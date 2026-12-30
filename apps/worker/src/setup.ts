@@ -15,13 +15,3 @@ export function hostedSetup(url: string, apiKey: string) {
     codex: `[mcp_servers.pressline]\nurl = "${url}"\nhttp_headers = { Authorization = "${authorization}" }`,
   }
 }
-
-const script = '/path/to/pressline-mcp/packages/mcp-stdio/dist/index.js'
-
-/** Client configuration for a local clone running over stdio. */
-export const selfHostedSetup = {
-  claude_code: `claude mcp add --scope user pressline -- node ${script}`,
-  claude_desktop: mcpServers({ command: 'node', args: [script] }),
-  cursor: mcpServers({ command: 'node', args: [script] }),
-  codex: `[mcp_servers.pressline]\ncommand = "node"\nargs = ["${script}"]`,
-}

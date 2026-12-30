@@ -1,0 +1,21 @@
+{
+  "feeds": [
+    "https://www.nasa.gov/feed/",
+    "https://www.quantamagazine.org/feed/",
+    "https://www.smithsonianmag.com/rss/latest_articles/"
+  ],
+  "substack": {
+    "url": "https://postkeynesianbee.substack.com/p/ai-hyperscalers-in-penultimate-phase",
+    "author": "Jakob Steffen",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+    "terms": "https://postkeynesianbee.substack.com/tos"
+  },
+  "podcast": "https://www.nasa.gov/podcasts/houston-we-have-a-podcast/artemis-geology-training/",
+  "research": [
+    "https://presslinemcp.com/",
+    "https://www.amazon.com/sendtokindle",
+    "https://www.amazon.com/gp/help/customer/display.html?nodeId=G5WYD9SAF7PGXRNA",
+    "https://www.instapaper.com/premium"
+  ]
+}
