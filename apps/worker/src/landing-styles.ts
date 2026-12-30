@@ -105,6 +105,8 @@ input[type=email]{width:100%;font:400 1.125rem var(--sans);padding:.8rem .9rem;b
 .check{display:flex;gap:.6rem;align-items:start;font-weight:400;font-size:.9375rem;margin-bottom:1rem}
 .check input{accent-color:var(--ink);width:1.1rem;height:1.1rem;margin:.2rem 0 0;flex:none}
 .status{margin-top:1rem}
+.waitlist{margin-top:1rem;scroll-margin-top:1rem}
+.before-button{margin:0 0 1rem}
 .status.error{border-left:4px solid;padding-left:.75rem;font-weight:600}
 .issued{margin-top:1.25rem;border-top:1px solid;padding-top:1rem}
 .issued .actions{margin-top:1rem}

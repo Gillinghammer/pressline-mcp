@@ -1,4 +1,3 @@
-import { checkoutLink } from './billing.js'
 import { clientScript } from './landing-script.js'
 import { css } from './landing-styles.js'
 import { hostedSetup, selfHostedSetup } from './setup.js'
@@ -16,7 +15,19 @@ const tools = [
   ['configure', 'Sets your Kindle address and explains the Amazon approval step.'],
 ]
 
-const plans = [
+const waitlistForm = `<p>Billing opens soon. Until then, hosted keys build previews and do not send email.</p>
+<form id="waitlist" class="waitlist">
+<label for="waitlist-email">Email for the waitlist</label>
+<input id="waitlist-email" name="email" type="email" autocomplete="email" required aria-describedby="waitlist-status waitlist-fine">
+<button class="button solid">Join the waitlist</button>
+<p class="status" id="waitlist-status" role="status"></p>
+<p class="fine" id="waitlist-fine">We use this address to tell you when hosted sending opens.</p>
+</form>`
+
+const subscribe = `<a class="button solid" href="#connect" data-show="hosted">Create a key to subscribe</a>
+<p class="fine">You get a key first, then pay for that key through Polar. Cancel at any time.</p>`
+
+const plans = (open: boolean) => [
   {
     name: 'Self-hosted',
     price: '<b>$0</b> under the MIT license',
@@ -42,8 +53,7 @@ const plans = [
       ['Send log', 'Every send recorded in Cloudflare D1'],
       ['Files', 'Accepts uploads from your agent'],
     ],
-    cta: `<a class="button solid" data-checkout target="_blank" rel="noopener" href="${checkoutLink}">Test Checkout (Polar Sandbox)</a>
-<p class="fine">This is a test. It takes card number 4242 4242 4242 4242 and charges nothing. <a href="#connect" data-show="hosted">Create your key</a> first so the checkout can activate it.</p>`,
+    cta: open ? subscribe : waitlistForm,
   },
 ]
 
@@ -81,7 +91,13 @@ const escape = (text: string) =>
 const description =
   'Pressline is an MCP server that turns links and drafts into EPUBs and emails them to your Kindle. Run it yourself for free or use the hosted server for $5 a month.'
 
-function html(origin: string, sender: string, pixelId: string | undefined, nonce: string) {
+function html(
+  origin: string,
+  sender: string,
+  open: boolean,
+  pixelId: string | undefined,
+  nonce: string,
+) {
   const data = JSON.stringify({
     hosted: hostedSetup(origin + '/mcp', 'YOUR_API_KEY'),
     self: selfHostedSetup,
@@ -115,7 +131,7 @@ ${specimen.styles}
 <div class="masthead">
 <p>Open source under the MIT license. <a href="${repo}">Read the code</a>.</p>
 <a class="nameplate" href="/">Pressline</a>
-<p>Hosted for $5 a month. Billing is in test mode today.</p>
+<p>Hosted for $5 a month.${open ? '' : ' Billing opens soon.'}</p>
 </div>
 <nav class="sections" aria-label="Page">
 <a href="#tools">Tools</a><a href="#plans">Plans</a><a href="#connect">Get a key</a><a href="#amazon">Amazon setup</a><a href="${repo}">GitHub</a>
@@ -123,7 +139,7 @@ ${specimen.styles}
 </header>
 
 <main id="main">
-<p class="notice" id="paid" role="status" hidden>Test checkout complete. Your key can send as soon as Polar confirms the subscription, usually within a minute.</p>
+<p class="notice" id="paid" role="status" hidden>Checkout complete. Your key can send as soon as Polar confirms the subscription, usually within a minute.</p>
 
 <div class="lead">
 <div>
@@ -171,7 +187,7 @@ ${tools.map(([name, text]) => `<div><dt>${name}</dt><dd>${text}</dd></div>`).joi
 <h2>Run it yourself or let us host it</h2>
 <p class="intro">Both plans use the same EPUB builder and the same six tools.</p>
 <div class="plans">
-${plans
+${plans(open)
   .map(
     (plan) => `<article class="plan">
 <h3>${plan.name}</h3>
@@ -193,7 +209,11 @@ ${plans
 <form id="key-form" style="margin-top:1.25rem">
 <label for="kindle-email">Send-to-Kindle address</label>
 <input id="kindle-email" name="kindle_email" type="email" autocomplete="off" placeholder="yourname@kindle.com" required aria-describedby="key-status">
-<label class="check"><input type="checkbox" name="preview"> <span>Preview only. This key builds editions and never sends email.</span></label>
+${
+  open
+    ? '<label class="check"><input type="checkbox" name="preview"> <span>Preview only. This key builds editions and never sends email.</span></label>'
+    : '<p class="fine before-button">Keys made today are for previews. They build real editions and never send email. <a href="#waitlist">Join the waitlist</a> to hear when sending opens.</p>'
+}
 <button class="button solid">Create API key</button>
 </form>
 <p class="status" id="key-status" role="status"></p>
@@ -201,9 +221,11 @@ ${plans
 <label id="key-label">Your API key</label>
 <pre id="api-key" tabindex="0" aria-labelledby="key-label" style="margin-top:.4rem"></pre>
 <div class="actions"><button type="button" class="button" data-copy="api-key">Copy key</button></div>
-<div id="issued-checkout">
-<p class="fine">You can preview now by asking your agent for a dry run. Complete the test checkout to turn on sending for this key.</p>
-<div class="actions"><a class="button solid" data-checkout target="_blank" rel="noopener" href="${checkoutLink}">Test Checkout (Polar Sandbox)</a></div>
+<p class="fine" id="issued-preview">This is a preview key. Ask your agent for a dry run to try it.</p>
+<div id="issued-checkout" hidden>
+<p class="fine">You can preview now by asking your agent for a dry run. Subscribe to turn on sending for this key.</p>
+<div class="actions"><button type="button" class="button solid" id="subscribe">Subscribe for $5 a month</button></div>
+<p class="status" id="checkout-status" role="status"></p>
 </div>
 </div>
 </div>
@@ -271,7 +293,7 @@ ${xPixel(pixelId, nonce)}
 </html>`
 }
 
-export function landing(origin: string, sender: string, pixelId?: string) {
+export function landing(origin: string, sender: string, open: boolean, pixelId?: string) {
   const nonce = crypto.randomUUID()
   const x = pixelId ? ' https://static.ads-twitter.com' : ''
   const beacons = pixelId ? ' https://t.co https://analytics.twitter.com' : ''
@@ -286,7 +308,7 @@ export function landing(origin: string, sender: string, pixelId?: string) {
     `img-src data:${beacons}`,
     `connect-src 'self' ${pulse}${beacons}${x}`,
   ]
-  return new Response(html(origin, sender, pixelId, nonce), {
+  return new Response(html(origin, sender, open, pixelId, nonce), {
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store',

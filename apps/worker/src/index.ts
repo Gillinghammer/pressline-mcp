@@ -1,6 +1,9 @@
 import { z } from 'zod'
-import { checkout, checkoutLink, webhook } from './billing.js'
-import { json, type Env, type User } from './env.js'
+import { admin } from './admin.js'
+import { billingStatus, checkout, selling, webhook } from './billing.js'
+import { HttpError, json, type Env } from './env.js'
+import { findUser, insertKey } from './keys.js'
+import { limitNetwork, readJson } from './limits.js'
 import { kindleEmail, kindleNote, mcp, sender } from './mcp.js'
 import { landing } from './landing.js'
 import { hostedSetup } from './setup.js'
@@ -15,51 +18,43 @@ const visit = z.object({
   ref: tracking,
 })
 
-async function digest(token: string) {
-  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))
-  return btoa(String.fromCharCode(...new Uint8Array(bytes)))
-}
-
 async function createKey(request: Request, env: Env, origin: string) {
-  const { kindle_email, mode } = z
+  await limitNetwork(request, env, 'keys', 5)
+  const body = z
     .strictObject({
       kindle_email: kindleEmail,
       mode: z.enum(['test', 'live']).default('live'),
     })
-    .parse(await request.json())
-  // Never grant access to an existing account by claiming its Kindle address.
-  const id = crypto.randomUUID()
-  const api_key =
-    'pl_' +
-    mode +
-    '_' +
-    Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) =>
-      byte.toString(16).padStart(2, '0'),
-    ).join('')
-  await env.DB.batch([
-    env.DB.prepare('INSERT INTO users(id,kindle_email) VALUES(?,?)').bind(id, kindle_email),
-    env.DB.prepare('INSERT INTO api_keys(key_hash,user_id,mode) VALUES(?,?,?)').bind(
-      await digest(api_key),
-      id,
-      mode,
-    ),
-  ])
+    .parse(await readJson(request))
+  const { kindle_email } = body
+  const open = selling(env)
+  // Until real billing opens, every public key is a permanent preview key.
+  const mode = open ? body.mode : 'test'
+  const { api_key } = await insertKey(env, { kindle_email, mode })
   const url = origin + '/mcp'
-  // Polar copies reference_id to the subscription, which lets the webhook activate this account.
-  const checkout_url = checkoutLink + '?reference_id=' + id
   return json(
     {
       api_key,
       mode,
       kindle_email,
-      note: kindleNote(kindle_email, env),
+      note: kindleNote(kindle_email),
       mcp_url: url,
       sender: sender(env),
-      checkout_url,
+      billing: open ? 'open' : 'opens_soon',
       setup: hostedSetup(url, api_key),
     },
     201,
   )
+}
+
+async function joinWaitlist(request: Request, env: Env) {
+  await limitNetwork(request, env, 'waitlist', 5)
+  const { email } = z
+    .strictObject({ email: z.email().max(254).toLowerCase() })
+    .parse(await readJson(request))
+  await env.DB.prepare('INSERT OR IGNORE INTO waitlist(email) VALUES(?)').bind(email).run()
+  // The reply is the same for a new and a known address.
+  return json({ ok: true })
 }
 
 async function route(request: Request, env: Env) {
@@ -75,15 +70,19 @@ async function route(request: Request, env: Env) {
   )
     return Response.redirect('https://presslinemcp.com' + pathname + search, 301)
   const route = method + ' ' + pathname
+  if (pathname.startsWith('/api/admin/')) return admin(request, env, route)
   switch (route) {
     case 'GET /':
-      return landing(origin, sender(env), env.X_PIXEL_ID)
+      return landing(origin, sender(env), selling(env), env.X_PIXEL_ID)
     case 'GET /api/health':
-      return json({ ok: true, service: 'pressline-mcp' })
+      return json({ ok: true, service: 'pressline-mcp', billing: billingStatus(env) })
     case 'POST /api/keys':
       return createKey(request, env, origin)
+    case 'POST /api/waitlist':
+      return joinWaitlist(request, env)
     case 'POST /api/track': {
-      const v = visit.parse(await request.json())
+      await limitNetwork(request, env, 'track', 50)
+      const v = visit.parse(await readJson(request))
       await env.DB.prepare(
         `INSERT INTO utm_visits(utm_source,utm_medium,utm_campaign,utm_content,utm_term,ref)
         VALUES(?,?,?,?,?,?)`,
@@ -104,21 +103,15 @@ async function route(request: Request, env: Env) {
     case 'POST /api/checkout':
     case 'GET /mcp':
     case 'POST /mcp': {
-      const token = /^Bearer (\S+)$/i.exec(request.headers.get('Authorization') ?? '')?.[1]
-      const user =
-        token &&
-        (await env.DB.prepare(
-          `SELECT u.id,u.kindle_email,u.plan,k.mode
-        FROM api_keys k JOIN users u ON k.user_id=u.id
-        WHERE k.key_hash=? AND k.revoked_at IS NULL`,
-        )
-          .bind(await digest(token))
-          .first<User>())
+      const user = await findUser(request, env)
       if (!user)
         return Response.json(
           { error: 'Unauthorized' },
           { status: 401, headers: { 'WWW-Authenticate': 'Bearer' } },
         )
+      const burst = await env.RATE_KEY?.limit({ key: user.id })
+      if (burst && !burst.success)
+        throw new HttpError(429, 'Too many requests for this key. Try again in a minute.')
       return pathname === '/mcp' ? mcp(request, user, env) : checkout(env, user, origin)
     }
     default:
@@ -131,10 +124,14 @@ export default {
     try {
       return await route(request, env)
     } catch (error) {
+      if (error instanceof HttpError) return json({ error: error.message }, error.status)
       if (error instanceof SyntaxError || error instanceof z.ZodError)
         return json({ error: 'Invalid request' }, 400)
       console.error(error)
       return json({ error: 'Unable to complete request' }, 500)
     }
+  },
+  async scheduled(_event: unknown, env: Env) {
+    await env.DB.prepare('DELETE FROM counters WHERE expires_ms<?').bind(Date.now()).run()
   },
 }

@@ -18,8 +18,28 @@ FROM_EMAIL = "send@presslinemcp.com"
 FROM_NAME = "Pressline"
 # Comma-separated non-Kindle addresses that may receive real email. All others must be Kindle addresses.
 TEST_RECIPIENT_ALLOWLIST = "grokbot-colin@agentmail.to"
-# Polar Sandbox product. It must match the product sold by the Checkout Link in src/billing.ts.
+# Most emails the whole service sends in one UTC day.
+DAILY_SEND_LIMIT = "500"
+# "sandbox" is test mode: nobody can pay, and public keys only build previews. The steps for
+# "production" are in README.md. POLAR_CHECKOUT_LINK, POLAR_WEBHOOK_SECRET, HASH_SECRET and
+# ADMIN_TOKEN are set with `wrangler secret put`.
+POLAR_ENV = "sandbox"
 POLAR_PRODUCT_ID = "fd39e099-51a9-4a9b-b9f5-e89e99440aa3"
+
+# Deletes expired rate limit counters once a day.
+[triggers]
+crons = ["17 4 * * *"]
+
+# Burst limits. Daily limits live in D1. A namespace_id must be unique within the account.
+[[ratelimits]]
+name = "RATE_IP"
+namespace_id = "73770101"
+simple = { limit = 20, period = 60 }
+
+[[ratelimits]]
+name = "RATE_KEY"
+namespace_id = "73770102"
+simple = { limit = 60, period = 60 }
 
 # Cloudflare Email Sending. The FROM_EMAIL domain must be onboarded in the Cloudflare dashboard.
 [[send_email]]

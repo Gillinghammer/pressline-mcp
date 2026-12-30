@@ -161,13 +161,65 @@ export const clientScript = `
   })
   renderSetup()
 
+  const teller = (el) => (text, error) => {
+    el.textContent = text
+    el.classList.toggle('error', !!error)
+  }
+
+  /* Waitlist, while billing is closed. */
+  const waitlist = $('#waitlist')
+  if (waitlist)
+    waitlist.onsubmit = async (event) => {
+      event.preventDefault()
+      const tell = teller($('#waitlist-status'))
+      const submit = $('button', waitlist)
+      submit.disabled = true
+      try {
+        const response = await fetch('/api/waitlist', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: waitlist.elements.email.value.trim() }),
+        })
+        if (response.status === 400) tell('Enter a valid email address.', true)
+        else if (response.status === 429) tell((await response.json()).error, true)
+        else if (!response.ok) throw new Error()
+        else {
+          waitlist.reset()
+          tell('You are on the list.')
+        }
+      } catch {
+        tell('That did not go through. Check your connection and try again.', true)
+      } finally {
+        submit.disabled = false
+      }
+    }
+
+  /* Checkout for the key on this page. The tab opens at once, so popup blockers allow it. */
+  let apiKey = ''
+  $('#subscribe').onclick = async () => {
+    const tell = teller($('#checkout-status'))
+    const tab = window.open('', '_blank')
+    if (tab) tab.opener = null
+    tell('Opening checkout.')
+    try {
+      const response = await fetch('/api/checkout', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + apiKey },
+      })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error)
+      if (tab) tab.location = result.url
+      else location.assign(result.url)
+      tell('Checkout is open in a new tab. Keep this page until you have saved your key.')
+    } catch {
+      if (tab) tab.close()
+      tell('Checkout did not open. Try again in a minute.', true)
+    }
+  }
+
   /* API key form. */
   const form = $('#key-form')
-  const status = $('#key-status')
-  const say = (text, error) => {
-    status.textContent = text
-    status.classList.toggle('error', !!error)
-  }
+  const say = teller($('#key-status'))
   form.onsubmit = async (event) => {
     event.preventDefault()
     const submit = $('button', form)
@@ -179,15 +231,20 @@ export const clientScript = `
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           kindle_email: form.elements.kindle_email.value.trim(),
-          mode: form.elements.preview.checked ? 'test' : 'live',
+          mode: form.elements.preview && form.elements.preview.checked ? 'test' : 'live',
         }),
       })
       if (response.status === 400) {
         say('Enter a valid email address. Your Send-to-Kindle address ends in @kindle.com, and step 2 below shows where to find it.', true)
         return
       }
+      if (response.status === 429) {
+        say((await response.json()).error, true)
+        return
+      }
       if (!response.ok) throw new Error()
       const key = await response.json()
+      apiKey = key.api_key
       setups.hosted = key.setup
       chosen.host = 'hosted'
       renderSetup()
@@ -195,7 +252,7 @@ export const clientScript = `
       $('#issued').hidden = false
       const live = key.mode === 'live'
       $('#issued-checkout').hidden = !live
-      if (live) $$('[data-checkout]').forEach((a) => (a.href = key.checkout_url))
+      $('#issued-preview').hidden = live
       $('#sender').textContent = key.sender
       say('Key created. The setup snippets now include it. This page shows the key once, so copy it before you leave.' + (key.note ? ' ' + key.note : ''))
     } catch {

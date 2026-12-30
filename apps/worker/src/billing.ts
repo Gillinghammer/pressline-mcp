@@ -1,16 +1,56 @@
 import { Webhook } from 'standardwebhooks'
 import { z } from 'zod'
 import { json, type Env, type User } from './env.js'
+import { bodyLimit, readText } from './limits.js'
 
-// Sandbox link for the $5/month Hosted product. Swap for the production link at launch.
-export const checkoutLink =
-  'https://sandbox-api.polar.sh/v1/checkout-links/polar_cl_11Kt6t2nrSSxus0IQvbQHG68k2d8EtODcwQNV1wUMDk/redirect'
+// The Polar Sandbox product. Production mode refuses it, so test payments never count as real.
+const sandboxProduct = 'fd39e099-51a9-4a9b-b9f5-e89e99440aa3'
+
+export const billingEnv = (env: Env) =>
+  env.POLAR_ENV === 'production' ? ('production' as const) : ('sandbox' as const)
+
+const productionProduct = (env: Env) =>
+  billingEnv(env) === 'production' &&
+  !!env.POLAR_PRODUCT_ID &&
+  env.POLAR_PRODUCT_ID !== sandboxProduct
+
+const productionLink = (env: Env) =>
+  /^https:\/\/(?:buy|api)\.polar\.sh\//.test(env.POLAR_CHECKOUT_LINK ?? '')
+
+/**
+ * True when the public can subscribe with a real card. A partly configured production mode stays
+ * closed instead of taking money it cannot match to a key.
+ */
+export const selling = (env: Env) =>
+  productionProduct(env) &&
+  !!env.POLAR_WEBHOOK_SECRET &&
+  (!!env.POLAR_ACCESS_TOKEN || productionLink(env))
+
+export const billingStatus = (env: Env) =>
+  billingEnv(env) === 'sandbox' ? 'test' : selling(env) ? 'live' : 'misconfigured'
+
+export const billingClosed =
+  'Billing opens soon, so hosted keys only build previews for now. Join the waitlist at https://presslinemcp.com/#waitlist, or self-host to send today.'
 
 export async function checkout(env: Env, user: User, origin: string) {
-  if (!env.POLAR_ACCESS_TOKEN || !env.POLAR_PRODUCT_ID) {
-    return json({ error: 'Checkout not configured' }, 503)
+  if (user.access === 'paid')
+    return json({ error: 'This key already has an active subscription.' }, 409)
+  if (user.access !== 'operator') {
+    if (!selling(env)) return json({ error: billingClosed }, 403)
+    if (user.billing_env !== 'production' || user.mode !== 'live')
+      return json({ error: 'This key only builds previews. Create a new key to subscribe.' }, 409)
   }
-  const response = await fetch('https://sandbox-api.polar.sh/v1/checkouts/', {
+  if (!env.POLAR_ACCESS_TOKEN) {
+    if (!env.POLAR_CHECKOUT_LINK) return json({ error: 'Checkout not configured' }, 503)
+    // Polar copies reference_id to the subscription, which lets the webhook find this account.
+    const url = new URL(env.POLAR_CHECKOUT_LINK)
+    url.searchParams.set('reference_id', user.id)
+    return json({ url: url.href }, 201)
+  }
+  if (!env.POLAR_PRODUCT_ID) return json({ error: 'Checkout not configured' }, 503)
+  const api =
+    billingEnv(env) === 'production' ? 'https://api.polar.sh' : 'https://sandbox-api.polar.sh'
+  const response = await fetch(api + '/v1/checkouts/', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${env.POLAR_ACCESS_TOKEN}`,
@@ -18,15 +58,14 @@ export async function checkout(env: Env, user: User, origin: string) {
     },
     body: JSON.stringify({
       products: [env.POLAR_PRODUCT_ID],
-      external_customer_id: user.id,
       metadata: { user_id: user.id },
-      success_url: origin + '/?checkout=success',
+      success_url: origin + '/?checkout=success&checkout_id={CHECKOUT_ID}',
     }),
     signal: AbortSignal.timeout(10000),
   })
   const session =
     response.ok && z.object({ url: z.url(), id: z.string() }).safeParse(await response.json())
-  if (!session || !session.success) return json({ error: 'Sandbox checkout unavailable' }, 502)
+  if (!session || !session.success) return json({ error: 'Checkout unavailable' }, 502)
   return json(session.data, 201)
 }
 
@@ -36,6 +75,7 @@ const subscription = z.object({
     id: z.string(),
     product_id: z.string(),
     status: z.string(),
+    checkout_id: z.string().nullish(),
     customer: z.object({ external_id: z.string().nullish() }).optional(),
     metadata: z
       .object({ user_id: z.string().optional(), reference_id: z.string().optional() })
@@ -45,8 +85,10 @@ const subscription = z.object({
 
 export async function webhook(request: Request, env: Env) {
   const secret = env.POLAR_WEBHOOK_SECRET
-  if (!secret || !env.POLAR_PRODUCT_ID) return json({ error: 'Webhook not configured' }, 503)
-  const raw = await request.text()
+  const environment = billingEnv(env)
+  if (!secret || !env.POLAR_PRODUCT_ID || (environment === 'production' && !productionProduct(env)))
+    return json({ error: 'Webhook not configured' }, 503)
+  const raw = await readText(request, bodyLimit.webhook)
   const headers = {
     'webhook-signature': request.headers.get('webhook-signature') ?? '',
     'webhook-timestamp': request.headers.get('webhook-timestamp') ?? '',
@@ -74,18 +116,15 @@ export async function webhook(request: Request, env: Env) {
   if (!Number.isFinite(time)) return json({ error: 'Invalid timestamp' }, 400)
   // A cancellation scheduled for period end remains active until revocation.
   const active = type !== 'subscription.revoked' && ['active', 'trialing'].includes(data.status)
-  await env.DB.batch([
-    env.DB.prepare(
-      `INSERT INTO subscriptions (id,user_id,active,updated_ms)
-      SELECT ?,id,?,? FROM users WHERE id=?
-      ON CONFLICT(id) DO UPDATE SET active=excluded.active, updated_ms=excluded.updated_ms
-      WHERE excluded.updated_ms > subscriptions.updated_ms AND excluded.user_id=subscriptions.user_id`,
-    ).bind(data.id, Number(active), time, userId),
-    env.DB.prepare(
-      `UPDATE users SET plan=CASE WHEN EXISTS
-      (SELECT 1 FROM subscriptions WHERE user_id=? AND active=1)
-      THEN 'hosted' ELSE 'free' END WHERE id=?`,
-    ).bind(userId, userId),
-  ])
+  // The environment is fixed when the row is created. A sandbox subscription stays a sandbox one.
+  await env.DB.prepare(
+    `INSERT INTO subscriptions (id,user_id,active,updated_ms,environment,checkout_id)
+    SELECT ?,id,?,?,?,? FROM users WHERE id=?
+    ON CONFLICT(id) DO UPDATE SET active=excluded.active, updated_ms=excluded.updated_ms
+    WHERE excluded.updated_ms > subscriptions.updated_ms AND excluded.user_id=subscriptions.user_id
+    AND excluded.environment=subscriptions.environment`,
+  )
+    .bind(data.id, Number(active), time, environment, data.checkout_id ?? null, userId)
+    .run()
   return json({ received: true })
 }

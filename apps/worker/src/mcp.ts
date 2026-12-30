@@ -6,7 +6,10 @@ import {
   type DeliveryOptions,
 } from '@pressline/core'
 import { z } from 'zod'
-import { json, type EmailSender, type Env, type User } from './env.js'
+import { billingClosed, selling } from './billing.js'
+import { HttpError, json, type EmailSender, type Env, type User } from './env.js'
+import { accountLimits, bodyLimit, DAY, network, readText, reserveSend, take } from './limits.js'
+import { checkCode, issueCode, isVerified } from './verify.js'
 
 const tools = structuredClone(toolDefinitions)
 for (const tool of tools) {
@@ -17,6 +20,15 @@ for (const tool of tools) {
   if (tool.name === 'configure') {
     delete properties.provider
     delete properties.from_email
+    properties.send_verification_code = {
+      type: 'boolean',
+      description:
+        'Email a 6 digit code to the Kindle address, to confirm it before the first send.',
+    }
+    properties.verification_code = {
+      type: 'string',
+      description: 'The 6 digit code that arrived on the Kindle.',
+    }
   }
 }
 
@@ -52,23 +64,44 @@ export function sender(env: Env) {
   return fromEmail(env)
 }
 
-// Any valid address works for previews. Real sends also need to pass canReceive.
+// Any valid address works for previews. Real sends also need to pass refusal().
 export const kindleEmail = z.email().max(254).toLowerCase()
 
 const isKindle = (email: string) => /@(?:free\.)?kindle\.com$/i.test(email)
 
-function canReceive(email: string, env: Env) {
-  const allowed = (env.TEST_RECIPIENT_ALLOWLIST ?? '')
+export const isTestInbox = (email: string, env: Env) =>
+  (env.TEST_RECIPIENT_ALLOWLIST ?? '')
     .split(',')
     .map((entry) => entry.trim().toLowerCase())
-  return isKindle(email) || allowed.includes(email.toLowerCase())
+    .filter(Boolean)
+    .includes(email.toLowerCase())
+
+export function kindleNote(email: string) {
+  return isKindle(email)
+    ? undefined
+    : `${email} is not an @kindle.com or @free.kindle.com address, so it only works for dry_run previews. To receive editions, use the address ending in @kindle.com from your Amazon document settings.`
 }
 
-export function kindleNote(email: string, env: Env) {
-  if (isKindle(email)) return undefined
-  return canReceive(email, env)
-    ? `${email} is an approved test inbox, so editions will go to that inbox and not to a Kindle. To read on your Kindle, use the address ending in @kindle.com from your Amazon document settings.`
-    : `${email} is not an @kindle.com or @free.kindle.com address, so it only works for dry_run previews. To receive editions, use the address ending in @kindle.com from your Amazon document settings.`
+/** Says why this account cannot email its current address, or returns null when it can. */
+async function refusal(env: Env, user: User) {
+  const email = user.kindle_email
+  if (user.access === 'operator')
+    return isTestInbox(email, env)
+      ? null
+      : 'Operator keys only send to inboxes in TEST_RECIPIENT_ALLOWLIST.'
+  if (user.access !== 'paid') return notPaid(env, user)
+  if (!isKindle(email))
+    return `Hosted delivery only sends to @kindle.com and @free.kindle.com addresses, and this account is set to ${email}. Use configure to set your Send-to-Kindle address, or set dry_run to true to preview with any address.`
+  if (!(await isVerified(env, user.id, email)))
+    return `Confirm that ${email} is your Kindle first. Approve ${sender(env)} at Amazon, call configure with send_verification_code set to true, then call configure with the verification_code that arrives on the Kindle.`
+  return null
+}
+
+function notPaid(env: Env, user: User) {
+  if (!selling(env)) return billingClosed + ' Set dry_run to true to build a preview.'
+  return user.mode === 'live' && user.billing_env === 'production'
+    ? 'Subscribe to turn on sending for this key, or set dry_run to true to build a preview.'
+    : 'This key only builds previews. Create a new key at https://presslinemcp.com to subscribe, or set dry_run to true.'
 }
 
 class ToolError extends Error {}
@@ -115,25 +148,30 @@ async function deliverNative(file: Attachment, options: CloudflareOptions) {
 }
 
 // Core errors describe the document, download or provider status, so agents can act on them.
-async function prepareAndDeliver(
-  name: string,
-  args: Record<string, unknown>,
-  options: DeliveryOptions | CloudflareOptions,
-) {
+async function readable<T>(work: () => Promise<T>) {
   try {
-    const file = await prepareSend(name, args)
-    const result =
-      options.provider === 'cloudflare'
-        ? await deliverNative(file, options)
-        : await deliver(file, options)
-    return { file, result }
+    return await work()
   } catch (error) {
-    if (error instanceof z.ZodError || !(error instanceof Error)) throw error
+    if (error instanceof z.ZodError || error instanceof HttpError || !(error instanceof Error))
+      throw error
     throw new ToolError(error.message)
   }
 }
 
-async function execute(name: string, args: Record<string, unknown>, env: Env, user: User) {
+const deliverFile = (file: Attachment, options: DeliveryOptions | CloudflareOptions) =>
+  readable<Sent>(() =>
+    options.provider === 'cloudflare' ? deliverNative(file, options) : deliver(file, options),
+  )
+
+type Sent = { filename: string; size: number; provider: string; messageId?: string }
+
+async function execute(
+  name: string,
+  args: Record<string, unknown>,
+  env: Env,
+  user: User,
+  net: string,
+) {
   if (name === 'list_recent_sends') {
     const { limit } = z
       .strictObject({ limit: z.number().int().min(1).max(100).default(10) })
@@ -148,27 +186,62 @@ async function execute(name: string, args: Record<string, unknown>, env: Env, us
   }
   const provider = mailer(env)
   if (name === 'configure') {
-    const { kindle_email, show_setup_guide } = z
+    const input = z
       .strictObject({
         kindle_email: kindleEmail.optional(),
         show_setup_guide: z.boolean().default(true),
+        send_verification_code: z.boolean().default(false),
+        verification_code: z
+          .string()
+          .trim()
+          .regex(/^\d{6}$/, 'The code has 6 digits')
+          .optional(),
       })
       .parse(args)
-    if (kindle_email) {
+    if (input.kindle_email && input.kindle_email !== user.kindle_email) {
+      if (!(await take(env, 'address', user.id, 5, DAY)))
+        throw new ToolError('This key can change its address 5 times a day. Try again tomorrow.')
       await env.DB.prepare('UPDATE users SET kindle_email=? WHERE id=?')
-        .bind(kindle_email, user.id)
+        .bind(input.kindle_email, user.id)
         .run()
+      user = { ...user, kindle_email: input.kindle_email }
     }
+    const recipient = user.kindle_email
+    if (
+      input.verification_code &&
+      !(await checkCode(env, user, recipient, input.verification_code))
+    ) {
+      throw new ToolError(
+        'That code is wrong or has expired. A code works for one hour and allows 5 tries. Call configure with send_verification_code set to true for a new one.',
+      )
+    }
+    const verified = await isVerified(env, user.id, recipient)
     const address = sender(env)
-    const recipient = kindle_email ?? user.kindle_email
+    let verification: string | undefined
+    if (input.send_verification_code && !verified) {
+      // Only paid and operator keys can trigger this email, and only to an address they may use.
+      const allowed =
+        user.access === 'paid'
+          ? isKindle(recipient)
+          : user.access === 'operator' && isTestInbox(recipient, env)
+      if (!allowed) throw new ToolError((await refusal(env, user)) ?? 'This key cannot send email.')
+      if (!provider) throw new ToolError('Mail delivery is not configured.')
+      const file = await issueCode(env, user, recipient)
+      if (typeof file === 'string') throw new ToolError(file)
+      await deliverFile(file, { kindleEmail: recipient, ...provider })
+      verification = `A 6 digit code is on its way to ${recipient}. Amazon only delivers it if ${address} is an approved sender. It works for one hour.`
+    }
     return {
       kindle_email: recipient,
-      note: kindleNote(recipient, env),
+      kindle_verified: verified,
+      verification,
+      note: kindleNote(recipient),
       mode: user.mode,
-      plan: user.plan,
+      access: user.access,
+      sending: (await refusal(env, user)) ?? 'ready',
       provider: provider?.provider ?? 'dry_run',
       sender: address,
-      setup_guide: show_setup_guide
+      setup_guide: input.show_setup_guide
         ? `Open Amazon Manage Your Content and Devices → Preferences → Personal Document Settings. Confirm your Send-to-Kindle address. In Approved Personal Document E-mail List, add ${address} and save.`
         : undefined,
     }
@@ -182,17 +255,35 @@ async function execute(name: string, args: Record<string, unknown>, env: Env, us
     throw new ToolError('Use configure to update your Kindle address first.')
   }
   const dry = user.mode === 'test' || args.dry_run === true
-  if (!dry && !canReceive(user.kindle_email, env)) {
-    throw new ToolError(
-      `Hosted delivery only sends to @kindle.com and @free.kindle.com addresses, and this account is set to ${user.kindle_email}. Use configure to set your Send-to-Kindle address, or set dry_run to true to preview with any address.`,
-    )
+  if (!dry) {
+    const refused = await refusal(env, user)
+    if (refused) throw new ToolError(refused)
+    if (!provider) throw new ToolError('Mail delivery is not configured.')
   }
-  if (!dry && user.plan !== 'hosted') throw new ToolError('Activate Hosted or set dry_run to true.')
-  if (!dry && !provider) throw new ToolError('Mail delivery is not configured.')
-  const { file, result } = await prepareAndDeliver(name, args, {
+  const { builds } = accountLimits[user.access]
+  if (!(await take(env, 'build', user.id, builds, DAY)))
+    throw new ToolError(
+      `This key can build ${builds} editions a day. The limit resets at 00:00 UTC.`,
+    )
+  // Counted by network too, so making more preview keys does not raise the limit.
+  if (user.access === 'preview' && !(await take(env, 'build-net', net, 60, DAY)))
+    throw new ToolError(
+      'Your network has reached its daily limit for previews. It resets at 00:00 UTC.',
+    )
+  const file = await readable(() => prepareSend(name, args))
+  if (!dry) {
+    const refused = await reserveSend(env, user.id, user.access, user.kindle_email)
+    if (refused) throw new ToolError(refused)
+  }
+  const sent = await deliverFile(file, {
     kindleEmail: user.kindle_email,
     ...(dry || !provider ? { provider: 'dry_run' as const } : provider),
   })
+  // Agents that did not ask for a preview need to know that nothing was sent.
+  const result =
+    dry && args.dry_run !== true
+      ? { ...sent, note: 'Preview only. Nothing was emailed. ' + notPaid(env, user) }
+      : sent
   try {
     await env.DB.prepare(
       `INSERT INTO sends(user_id,title,filename,size,provider,message_id)
@@ -233,9 +324,11 @@ export async function mcp(request: Request, user: User, env: Env) {
     json({ jsonrpc: '2.0', id, error: { code, message } }, status)
   const success = (result: unknown) => json({ jsonrpc: '2.0', id, result })
   let body: unknown
+  const limit = user.access === 'preview' ? bodyLimit.preview : bodyLimit.sending
   try {
-    body = await request.json()
-  } catch {
+    body = JSON.parse(await readText(request, limit))
+  } catch (e) {
+    if (e instanceof HttpError) return error(-32600, e.message, e.status)
     return error(-32700, 'Parse error', 400)
   }
   const parsed = envelope.safeParse(body)
@@ -265,16 +358,23 @@ export async function mcp(request: Request, user: User, env: Env) {
       if (!call.success || !tools.some((tool) => tool.name === call.data.name))
         return error(-32602, 'Invalid tool call')
       try {
-        const result = await execute(call.data.name, call.data.arguments, env, user)
+        const result = await execute(
+          call.data.name,
+          call.data.arguments,
+          env,
+          user,
+          network(request),
+        )
         return success({ content: [{ type: 'text', text: JSON.stringify(result) }] })
       } catch (e) {
         const text =
-          e instanceof ToolError
+          e instanceof ToolError || e instanceof HttpError
             ? e.message
             : e instanceof z.ZodError
               ? 'Invalid arguments: ' + z.prettifyError(e)
               : 'Tool execution failed. Try again shortly.'
-        if (!(e instanceof ToolError || e instanceof z.ZodError)) console.error(e)
+        if (!(e instanceof ToolError || e instanceof HttpError || e instanceof z.ZodError))
+          console.error(e)
         return success({ isError: true, content: [{ type: 'text', text }] })
       }
     }

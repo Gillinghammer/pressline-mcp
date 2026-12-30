@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { Webhook } from 'standardwebhooks'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -8,12 +8,16 @@ import { buildSpecimen } from '../../../scripts/build-specimen.mjs'
 
 function fixture() {
   const db = new DatabaseSync(':memory:')
-  for (const name of ['0001_init', '0002_visit_ref'])
-    db.exec(readFileSync(new URL(`../migrations/${name}.sql`, import.meta.url), 'utf8'))
+  const folder = new URL('../migrations/', import.meta.url)
+  for (const name of readdirSync(folder).sort())
+    db.exec(readFileSync(new URL(name, folder), 'utf8'))
   const env = {
     POLAR_ACCESS_TOKEN: 'token',
     POLAR_WEBHOOK_SECRET: 'fixture-secret',
     POLAR_PRODUCT_ID: 'hosted',
+    HASH_SECRET: 'fixture-hash',
+    ADMIN_TOKEN: 'fixture-admin',
+    TEST_RECIPIENT_ALLOWLIST: 'inbox@agentmail.to',
     RESEND_FROM_EMAIL: 'mail@example.org',
     RESEND_API_KEY: 'fake',
     DB: {
@@ -27,6 +31,7 @@ function fixture() {
               run: () => stmt.run(...values),
             }
           },
+          run: () => stmt.run(),
         }
       },
       batch(statements: { run: () => void }[]) {
@@ -57,8 +62,54 @@ function fixture() {
     const { result } = await res.json()
     return result.isError ? result : JSON.parse(result.content[0].text)
   }
-  return { db, env, request, issue, call }
+  let events = 0
+  const polar = (
+    data: object,
+    type = 'subscription.active',
+    secret = env.POLAR_WEBHOOK_SECRET!,
+  ) => {
+    const now = new Date()
+    const id = 'event-' + ++events
+    const event = { type, timestamp: new Date(now.getTime() + events).toISOString(), data }
+    return request('/api/webhooks/polar', event, '', {
+      'webhook-id': id,
+      'webhook-timestamp': String(Math.floor(now.getTime() / 1000)),
+      'webhook-signature': new Webhook(btoa(secret)).sign(id, now, JSON.stringify(event)),
+    })
+  }
+  const live = () => {
+    env.POLAR_ENV = 'production'
+    env.POLAR_PRODUCT_ID = 'real-product'
+    env.POLAR_WEBHOOK_SECRET = 'real-secret'
+  }
+  const lastUser = () => String(db.prepare('SELECT id FROM users ORDER BY rowid DESC').get()?.id)
+  // A subscribed key with a verified Kindle, made the way production makes one.
+  const paid = async () => {
+    live()
+    const key = await issue('live')
+    const user_id = lastUser()
+    await polar({
+      id: 'sub-' + user_id,
+      product_id: 'real-product',
+      status: 'active',
+      metadata: { user_id },
+    })
+    db.prepare(
+      "INSERT INTO recipients(user_id,email,verified_at) VALUES(?,'reader@kindle.com','now')",
+    ).run(user_id)
+    return key
+  }
+  const operator = async () => {
+    const body = { kindle_email: 'inbox@agentmail.to' }
+    const response = await request('/api/admin/operator-keys', body, 'fixture-admin')
+    expect(response.status).toBe(201)
+    return (await response.json()).api_key
+  }
+  return { db, env, request, issue, call, polar, live, paid, operator, lastUser }
 }
+
+const pdf = { filename: 'read.pdf', base64_content: btoa('%PDF-test') }
+const mail = () => vi.fn<NonNullable<Env['EMAIL']>['send']>(async () => ({ messageId: 'cf-1' }))
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -92,27 +143,108 @@ it('authenticates MCP requests, advertises hosted tool schemas, and isolates his
   db.close()
 })
 
-it('links checkout to the authenticated user and rejects forged or stale subscription changes', async () => {
-  const { db, issue, request, call } = fixture()
+it('never lets a test payment send email, for new or existing keys, before or after the flip', async () => {
+  const { db, env, request, issue, call, polar, live, lastUser } = fixture()
+  const send = mail()
+  env.EMAIL = { send }
+  const created = await request('/api/keys', { kindle_email: 'reader@kindle.com', mode: 'live' })
+  const issued = await created.json()
+  expect(issued).toMatchObject({ mode: 'test', billing: 'opens_soon' })
+  expect(issued).not.toHaveProperty('checkout_url')
+  const fresh = issued.api_key
+  const freshUser = lastUser()
+  // A key from before migration 0003: live, marked hosted by hand, with the column defaults.
+  const old = await issue()
+  const oldUser = lastUser()
+  db.prepare("UPDATE users SET plan='hosted' WHERE id=?").run(oldUser)
+  db.prepare("UPDATE api_keys SET mode='live' WHERE user_id=?").run(oldUser)
+  for (const user_id of [freshUser, oldUser]) {
+    const data = {
+      id: 's-' + user_id,
+      product_id: 'hosted',
+      status: 'active',
+      metadata: { user_id },
+    }
+    expect((await polar(data)).status).toBe(200)
+  }
+  expect(
+    db.prepare("SELECT count(*) n FROM subscriptions WHERE environment='sandbox'").get()?.n,
+  ).toBe(2)
+  const refused = async () => {
+    expect((await call(old, 'send_file', pdf)).isError).toBe(true)
+    expect(await call(fresh, 'send_file', pdf)).toMatchObject({
+      provider: 'dry_run',
+      note: expect.stringContaining('Nothing was emailed'),
+    })
+    for (const key of [old, fresh]) {
+      expect(await call(key, 'configure')).toMatchObject({ access: 'preview' })
+      expect((await call(key, 'configure', { send_verification_code: true })).isError).toBe(true)
+      expect([403, 409]).toContain((await request('/api/checkout', {}, key)).status)
+    }
+  }
+  await refused()
+  expect((await call(old, 'send_file', pdf)).content[0].text).toContain('Billing opens soon')
+  live()
+  await refused()
+  // Even a real subscription event for the account cannot turn a sandbox key into a paid one.
+  for (const user_id of [freshUser, oldUser])
+    await polar({
+      id: 'real-' + user_id,
+      product_id: 'real-product',
+      status: 'active',
+      metadata: { user_id },
+    })
+  await refused()
+  expect(send).not.toHaveBeenCalled()
+  db.close()
+})
+
+it('opens real billing from configuration alone and refuses sandbox settings', async () => {
+  const { db, env, request, issue, polar, live } = fixture()
+  const billing = async () => (await (await request('/api/health')).json()).billing
+  expect(await billing()).toBe('test')
+  env.POLAR_ENV = 'production'
+  env.POLAR_PRODUCT_ID = 'fd39e099-51a9-4a9b-b9f5-e89e99440aa3'
+  expect(await billing()).toBe('misconfigured')
+  expect((await polar({})).status).toBe(503)
+  live()
+  delete env.POLAR_ACCESS_TOKEN
+  env.POLAR_CHECKOUT_LINK = 'https://sandbox-api.polar.sh/v1/checkout-links/x/redirect'
+  expect(await billing()).toBe('misconfigured')
+  expect(await (await request('/')).text()).toContain('id="waitlist"')
+  env.POLAR_CHECKOUT_LINK = 'https://buy.polar.sh/polar_cl_x'
+  expect(await billing()).toBe('live')
+  const page = await (await request('/')).text()
+  expect(page).not.toContain('id="waitlist"')
+  expect(page).toContain('Create a key to subscribe')
   const key = await issue('live')
-  const user = db.prepare('SELECT id FROM users').get()?.id
-  const mock = vi.fn(async () =>
-    Response.json({ id: 'checkout', url: 'https://sandbox.polar.sh/test' }),
-  )
+  expect(key).toMatch(/^pl_live_/)
+  const { url } = await (await request('/api/checkout', {}, key)).json()
+  expect(url).toMatch(/^https:\/\/buy\.polar\.sh\/polar_cl_x\?reference_id=/)
+  expect((await request('/api/checkout', {}, await issue('test'))).status).toBe(409)
+  db.close()
+})
+
+it('links checkout to the authenticated user and rejects forged or stale subscription changes', async () => {
+  const { db, live, issue, request, call, lastUser } = fixture()
+  live()
+  const key = await issue('live')
+  const user = lastUser()
+  const mock = vi.fn(async () => Response.json({ id: 'checkout', url: 'https://polar.sh/test' }))
   vi.stubGlobal('fetch', mock)
   expect((await request('/api/checkout', {}, key)).status).toBe(201)
   expect(mock).toHaveBeenCalledWith(
-    'https://sandbox-api.polar.sh/v1/checkouts/',
-    expect.objectContaining({ body: expect.stringContaining(String(user)) }),
+    'https://api.polar.sh/v1/checkouts/',
+    expect.objectContaining({ body: expect.stringContaining(user) }),
   )
-  const send = async (status: string, time: number, secret = 'fixture-secret') => {
+  const send = async (status: string, time: number, secret = 'real-secret') => {
     const data = {
       type: 'subscription.updated',
       timestamp: new Date(time).toISOString(),
       data: {
         id: 'subscription',
-        product_id: 'hosted',
-        metadata: { user_id: user },
+        product_id: 'real-product',
+        metadata: { reference_id: user },
         status,
       },
     }
@@ -125,13 +257,138 @@ it('links checkout to the authenticated user and rejects forged or stale subscri
   }
   expect((await send('active', 1, 'wrong')).status).toBe(403)
   expect((await send('active', 2)).status).toBe(200)
-  expect(await call(key, 'configure')).toMatchObject({ plan: 'hosted' })
-  expect(
-    await call(key, 'send_file', { filename: 'read.pdf', base64_content: btoa('%PDF-test') }),
-  ).toMatchObject({ provider: 'resend' })
+  expect(await call(key, 'configure')).toMatchObject({ access: 'paid' })
+  expect((await request('/api/checkout', {}, key)).status).toBe(409)
   expect((await send('canceled', 3)).status).toBe(200)
   expect((await send('active', 2)).status).toBe(200)
-  expect(await call(key, 'configure')).toMatchObject({ plan: 'free' })
+  expect(await call(key, 'configure')).toMatchObject({ access: 'preview' })
+  db.close()
+})
+
+it('makes a paid key confirm its Kindle before the first send', async () => {
+  const { db, env, call, paid } = fixture()
+  const send = mail()
+  env.EMAIL = { send }
+  const key = await paid()
+  await call(key, 'configure', { kindle_email: 'new@kindle.com' })
+  expect((await call(key, 'send_file', pdf)).content[0].text).toContain('send_verification_code')
+  expect(send).not.toHaveBeenCalled()
+  expect(await call(key, 'configure', { send_verification_code: true })).toMatchObject({
+    kindle_verified: false,
+    verification: expect.stringContaining('new@kindle.com'),
+  })
+  const code = /\d{6}/.exec(send.mock.lastCall![0].subject)![0]
+  expect(JSON.stringify(db.prepare('SELECT * FROM recipients').all())).not.toContain(code)
+  const wrong = code === '000000' ? '000001' : '000000'
+  for (let i = 0; i < 5; i++)
+    expect((await call(key, 'configure', { verification_code: wrong })).isError).toBe(true)
+  // Five wrong tries retire the code, so even the right one fails.
+  expect((await call(key, 'configure', { verification_code: code })).isError).toBe(true)
+  await call(key, 'configure', { send_verification_code: true })
+  const next = /\d{6}/.exec(send.mock.lastCall![0].subject)![0]
+  expect(await call(key, 'configure', { verification_code: next })).toMatchObject({
+    kindle_verified: true,
+    sending: 'ready',
+  })
+  expect(await call(key, 'send_file', pdf)).toMatchObject({ provider: 'cloudflare' })
+  // Codes are limited per key, and a non-Kindle address can never be sent one.
+  await call(key, 'configure', { kindle_email: 'third@kindle.com', send_verification_code: true })
+  const limited = await call(key, 'configure', { send_verification_code: true })
+  expect(limited.content[0].text).toContain('3 verification emails')
+  const sent = send.mock.calls.length
+  const other = { kindle_email: 'someone@gmail.com', send_verification_code: true }
+  expect((await call(key, 'configure', other)).isError).toBe(true)
+  expect(send).toHaveBeenCalledTimes(sent)
+  db.close()
+})
+
+it('limits sends per key, per recipient across accounts and for the whole service', async () => {
+  const { db, env, call, paid, operator } = fixture()
+  const send = mail()
+  env.EMAIL = { send }
+  const key = await paid()
+  const results = await Promise.all(Array.from({ length: 14 }, () => call(key, 'send_file', pdf)))
+  expect(results.filter((r) => r.provider === 'cloudflare')).toHaveLength(10)
+  expect(results.find((r) => r.isError).content[0].text).toContain('10 editions an hour')
+  // Four paid accounts reach the shared limit of 40 for one address. The fifth gets nothing.
+  for (let i = 0; i < 3; i++) {
+    const another = await paid()
+    for (let n = 0; n < 10; n++) await call(another, 'send_file', pdf)
+  }
+  expect(send).toHaveBeenCalledTimes(40)
+  expect((await call(await paid(), 'send_file', pdf)).content[0].text).toContain('across all keys')
+  env.DAILY_SEND_LIMIT = '0'
+  vi.spyOn(console, 'error').mockImplementationOnce(() => {})
+  expect((await call(await operator(), 'send_file', pdf)).content[0].text).toContain('for today')
+  expect(send).toHaveBeenCalledTimes(40)
+  db.close()
+})
+
+it('limits previews per key and network, key creation, and request size', async () => {
+  const { db, env, request, call, issue } = fixture()
+  const keys = [await issue(), await issue(), await issue()]
+  const counts = []
+  for (const key of keys) {
+    let built = 0
+    for (let i = 0; i < 32; i++) built += (await call(key, 'send_file', pdf)).isError ? 0 : 1
+    counts.push(built)
+  }
+  expect(counts).toEqual([30, 30, 0])
+  await issue()
+  await issue()
+  const blocked = await request('/api/keys', { kindle_email: 'reader@kindle.com' })
+  expect(blocked.status).toBe(429)
+  const elsewhere = { 'CF-Connecting-IP': '2001:db8::1' }
+  expect((await request('/api/keys', { kindle_email: 'a@kindle.com' }, '', elsewhere)).status).toBe(
+    201,
+  )
+  expect(JSON.stringify(db.prepare('SELECT * FROM counters').all())).not.toContain('2001')
+  const large = { kindle_email: 'a@kindle.com', mode: 'x'.repeat(9000) }
+  expect((await request('/api/keys', large, '', elsewhere)).status).toBe(413)
+  expect((await request('/mcp', { data: 'x'.repeat(7_000_001) }, keys[0])).status).toBe(413)
+  env.RATE_KEY = { limit: async () => ({ success: false }) }
+  expect((await request('/mcp', {}, keys[0])).status).toBe(429)
+  db.close()
+})
+
+it('keeps operator keys private and limited to test inboxes', async () => {
+  const { db, env, request, call, operator, issue } = fixture()
+  const send = mail()
+  env.EMAIL = { send }
+  const body = { kindle_email: 'inbox@agentmail.to' }
+  for (const token of ['', 'wrong'])
+    expect((await request('/api/admin/operator-keys', body, token)).status).toBe(404)
+  const stranger = { kindle_email: 'reader@kindle.com' }
+  expect((await request('/api/admin/operator-keys', stranger, 'fixture-admin')).status).toBe(400)
+  const key = await operator()
+  expect(await call(key, 'send_file', pdf)).toMatchObject({ provider: 'cloudflare' })
+  expect(send.mock.lastCall![0].to).toBe('inbox@agentmail.to')
+  await call(key, 'configure', { kindle_email: 'reader@kindle.com' })
+  expect((await call(key, 'send_file', pdf)).isError).toBe(true)
+  expect((await call(key, 'configure', { send_verification_code: true })).isError).toBe(true)
+  // Public keys cannot reach the test inbox.
+  const preview = await issue('live')
+  await call(preview, 'configure', body)
+  expect(await call(preview, 'send_file', pdf)).toMatchObject({ provider: 'dry_run' })
+  expect(send).toHaveBeenCalledTimes(1)
+  delete env.ADMIN_TOKEN
+  expect((await request('/api/admin/operator-keys', body, 'undefined')).status).toBe(404)
+  db.close()
+})
+
+it('collects the waitlist without revealing who is on it, and purges old counters', async () => {
+  const { db, env, request } = fixture()
+  const join = async (email: string) => {
+    const response = await request('/api/waitlist', { email })
+    return [response.status, await response.text()]
+  }
+  expect(await join('Reader@example.org')).toEqual(await join('reader@example.org'))
+  expect((await join('nope'))[0]).toBe(400)
+  expect(db.prepare('SELECT count(*) n FROM waitlist').get()?.n).toBe(1)
+  db.exec("INSERT INTO counters VALUES('old',1,5)")
+  await worker.scheduled(null, env)
+  expect(db.prepare("SELECT count(*) n FROM counters WHERE bucket='old'").get()?.n).toBe(0)
+  expect(db.prepare('SELECT count(*) n FROM counters').get()?.n).toBeGreaterThan(0)
   db.close()
 })
 
@@ -193,7 +450,8 @@ it('serves the landing page with a nonce policy and loads the X tag only when co
   expect(policy).toMatch(/connect-src [^;]*https:\/\/pulse\.gillingh\.am/)
   for (const [tag] of page.matchAll(/<script[^>]*>/g))
     if (tag !== pulse) expect(tag).toContain(nonce)
-  expect(page).toContain('Test Checkout (Polar Sandbox)')
+  expect(page).toContain('Billing opens soon')
+  expect(page).not.toMatch(/polar\.sh|4242/)
   expect(page).toContain('X PIXEL SLOT')
   expect(page).not.toContain('\u2014')
   expect(page + policy).not.toContain('ads-twitter')
@@ -212,34 +470,6 @@ it('keeps the landing page specimen in step with the EPUB builder', async () => 
   expect(readFileSync(path, 'utf8')).toBe(await buildSpecimen())
 })
 
-it('activates the account named by a checkout link reference', async () => {
-  const { db, request, call } = fixture()
-  const created = await request('/api/keys', { kindle_email: 'reader@kindle.com' })
-  const { api_key, checkout_url, sender, setup } = await created.json()
-  expect(sender).toBe('mail@example.org')
-  for (const config of Object.values(setup)) expect(config).toContain('Bearer ' + api_key)
-  const now = new Date()
-  const event = {
-    type: 'subscription.active',
-    timestamp: now.toISOString(),
-    data: {
-      id: 'sub',
-      product_id: 'hosted',
-      status: 'active',
-      customer: { external_id: 'someone-else' },
-      metadata: { reference_id: new URL(checkout_url).searchParams.get('reference_id') },
-    },
-  }
-  const response = await request('/api/webhooks/polar', event, '', {
-    'webhook-id': 'e1',
-    'webhook-timestamp': String(Math.floor(now.getTime() / 1000)),
-    'webhook-signature': new Webhook(btoa('fixture-secret')).sign('e1', now, JSON.stringify(event)),
-  })
-  expect(response.status).toBe(200)
-  expect(await call(api_key, 'configure')).toMatchObject({ plan: 'hosted' })
-  db.close()
-})
-
 it('tells the agent what went wrong', async () => {
   const { db, issue, call } = fixture()
   const key = await issue()
@@ -251,14 +481,12 @@ it('tells the agent what went wrong', async () => {
 })
 
 it('sends through the Cloudflare binding ahead of the fallback providers', async () => {
-  const { db, env, issue, call } = fixture()
-  const send = vi.fn<NonNullable<Env['EMAIL']>['send']>(async () => ({ messageId: 'cf-1' }))
+  const { db, env, paid, call } = fixture()
+  const send = mail()
   env.EMAIL = { send }
   const http = vi.fn()
   vi.stubGlobal('fetch', http)
-  const key = await issue('live')
-  db.exec("UPDATE users SET plan='hosted'")
-  const pdf = { filename: 'read.pdf', base64_content: btoa('%PDF-test') }
+  const key = await paid()
   expect(await call(key, 'send_file', { ...pdf, dry_run: true })).toMatchObject({
     provider: 'dry_run',
   })
@@ -297,43 +525,44 @@ it('sends through the Cloudflare binding ahead of the fallback providers', async
   db.close()
 })
 
-it('sends real email only to Kindle addresses and allowlisted test inboxes', async () => {
-  const { db, env, issue, call } = fixture()
-  const send = vi.fn<NonNullable<Env['EMAIL']>['send']>(async () => ({ messageId: 'cf-1' }))
+it('sends paid editions only to Kindle addresses', async () => {
+  const { db, env, paid, call, lastUser } = fixture()
+  const send = mail()
   env.EMAIL = { send }
-  env.TEST_RECIPIENT_ALLOWLIST = 'other@example.org, Tester@AgentMail.to'
-  const key = await issue('live')
-  db.exec("UPDATE users SET plan='hosted'")
-  const pdf = { filename: 'read.pdf', base64_content: btoa('%PDF-test') }
-  for (const kindle_email of ['me@kindle.com', 'me@free.kindle.com', 'tester@agentmail.to']) {
-    await call(key, 'configure', { kindle_email })
+  const key = await paid()
+  const point = (email: string) => {
+    db.prepare('UPDATE users SET kindle_email=?').run(email)
+    db.prepare("INSERT OR IGNORE INTO recipients(user_id,email,verified_at) VALUES(?,?,'now')").run(
+      lastUser(),
+      email,
+    )
+  }
+  for (const email of ['me@kindle.com', 'me@free.kindle.com']) {
+    point(email)
     expect(await call(key, 'send_file', pdf)).toMatchObject({ provider: 'cloudflare' })
-    expect(send.mock.lastCall![0].to).toBe(kindle_email)
+    expect(send.mock.lastCall![0].to).toBe(email)
   }
   send.mockClear()
-  for (const kindle_email of [
+  for (const email of [
     'someone@gmail.com',
+    'inbox@agentmail.to',
     'me@notkindle.com',
     'me@kindle.com.example.org',
     'me@evil.kindle.com',
-    'agentmail.to@example.org',
   ]) {
-    expect((await call(key, 'configure', { kindle_email })).note).toContain('dry_run')
+    point(email)
+    expect((await call(key, 'configure')).note).toContain('dry_run')
     const blocked = await call(key, 'send_file', pdf)
-    expect(blocked.isError).toBe(true)
     expect(blocked.content[0].text).toMatch(/@kindle\.com and @free\.kindle\.com.*dry_run/)
     expect(await call(key, 'send_file', { ...pdf, dry_run: true })).toMatchObject({
       provider: 'dry_run',
     })
   }
-  delete env.TEST_RECIPIENT_ALLOWLIST
-  await call(key, 'configure', { kindle_email: 'tester@agentmail.to' })
-  expect((await call(key, 'send_file', pdf)).isError).toBe(true)
   expect(send).not.toHaveBeenCalled()
   db.close()
 })
 
-it('reports the sender and accepts test inboxes with a note', async () => {
+it('reports the sender and notes addresses that are not Kindles', async () => {
   const { db, env, request, call } = fixture()
   env.EMAIL = { send: async () => {} }
   const create = async (kindle_email: string) =>
@@ -344,15 +573,12 @@ it('reports the sender and accepts test inboxes with a note', async () => {
     sender: 'send@presslinemcp.com',
     note: expect.stringContaining('@kindle.com'),
   })
+  for (const config of Object.values(test.setup)) expect(config).toContain('Bearer ' + test.api_key)
   expect(await create('reader@kindle.com')).not.toHaveProperty('note')
   expect(await call(test.api_key, 'configure')).toMatchObject({
     sender: 'send@presslinemcp.com',
     setup_guide: expect.stringContaining('send@presslinemcp.com'),
-    note: expect.any(String),
   })
-  expect(
-    await call(test.api_key, 'configure', { kindle_email: 'me@kindle.com' }),
-  ).not.toHaveProperty('note')
   env.FROM_EMAIL = 'books@example.org'
   expect((await create('reader@kindle.com')).sender).toBe('books@example.org')
   expect(await (await request('/')).text()).toContain('<code id="sender">books@example.org</code>')

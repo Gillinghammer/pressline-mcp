@@ -25,17 +25,46 @@ export interface Env {
   AGENTMAIL_INBOX_ID?: string
   RESEND_API_KEY?: string
   RESEND_FROM_EMAIL?: string
+  /** Only the exact value 'production' takes real payments. Anything else is test mode. */
+  POLAR_ENV?: string
+  POLAR_CHECKOUT_LINK?: string
   POLAR_ACCESS_TOKEN?: string
   POLAR_PRODUCT_ID?: string
   POLAR_WEBHOOK_SECRET?: string
   X_PIXEL_ID?: string
+  /** Keys the hashes in rate limit counters and verification codes. */
+  HASH_SECRET?: string
+  /** Bearer token for /api/admin. */
+  ADMIN_TOKEN?: string
+  /** Most emails the whole service sends in one UTC day. */
+  DAILY_SEND_LIMIT?: string
+  RATE_IP?: RateLimiter
+  RATE_KEY?: RateLimiter
 }
+
+export interface RateLimiter {
+  limit(options: { key: string }): Promise<{ success: boolean }>
+}
+
+/** preview builds editions only, paid sends to a verified Kindle, operator sends to test inboxes. */
+export type Access = 'preview' | 'paid' | 'operator'
 
 export interface User {
   id: string
   kindle_email: string
   mode: 'live' | 'test'
-  plan: 'free' | 'hosted'
+  billing_env: 'sandbox' | 'production'
+  access: Access
+}
+
+/** An error whose message is safe to show the caller. */
+export class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message)
+  }
 }
 
 export function json(body: unknown, status = 200) {
