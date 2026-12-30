@@ -129,7 +129,7 @@ export async function fingerprint() {
   const hash = createHash('sha256')
   for (const book of books)
     for (const [path, bytes] of Object.entries(unzipSync(book)))
-      if (/\.(css|xhtml|svg)$/.test(path)) hash.update(path).update(bytes)
+      if (/\.(css|xhtml|jpg|png)$/.test(path)) hash.update(path).update(bytes)
   return hash.digest('hex').slice(0, 16)
 }
 
@@ -162,8 +162,8 @@ function openPage({ width, chapters, chapter, find }) {
 }
 
 /** Turns a screenshot into the grays an e-ink screen can draw, two pixels to a byte. */
-function sixteenGrays(screenshot) {
-  const { bytes } = processImage(screenshot, 'page.png')
+async function sixteenGrays(screenshot) {
+  const { bytes } = await processImage(screenshot, 'page.png')
   const [across, down] = [2 * width, 2 * height]
   // The packed pixels sit between a header and an ending that never change in size. Each row starts
   // with a filter byte, which is always 0 here.
@@ -213,9 +213,9 @@ onload = () => openPage(${JSON.stringify({ width, chapters, chapter, find })})</
     cwd: root,
     stdio: ['ignore', 'ignore', 'pipe'],
   })
-  const cover = new TextDecoder().decode(files['OEBPS/images/cover.svg'])
-  const words = [...cover.matchAll(/<text[^>]*>([^<]+)/g)].map(([, line]) => line).join(' ')
-  return { drawn: sixteenGrays(await readFile(shot)), words }
+  const cover = new TextDecoder().decode(files['OEBPS/cover.xhtml'])
+  const words = cover.match(/alt="([^"]+)/)[1]
+  return { drawn: await sixteenGrays(await readFile(shot)), words }
 }
 
 async function build(only) {

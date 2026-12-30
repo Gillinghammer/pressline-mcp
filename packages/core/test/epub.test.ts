@@ -2,6 +2,7 @@ import { it, expect, vi, afterEach } from 'vitest'
 import { DOMParser } from '@xmldom/xmldom'
 import { strFromU8, unzipSync } from 'fflate'
 import { prepareSend, deliver, buildDigestEpub, markdownToArticle } from '../src/index.js'
+import { coverSvg } from '../src/cover.js'
 
 const first = { title: 'A & B', content: '## First & last\n\n2 < 3 & 4\n\n`a < b`' }
 const second = {
@@ -85,9 +86,9 @@ it('credits the author and describes a single article on the cover', async () =>
   const { bytes } = await prepareSend('send_article', { ...first, author: 'Ada Lovelace' })
   const files = unzipSync(bytes)
   expect(strFromU8(files['OEBPS/content.opf'])).toContain('<dc:creator>Ada Lovelace</dc:creator>')
-  const cover = strFromU8(files['OEBPS/images/cover.svg'])
+  const cover = strFromU8(files['OEBPS/cover.xhtml'])
   expect(cover).toContain('By Ada Lovelace')
-  expect(cover).toContain('1 ARTICLE /')
+  expect(cover).toContain('1 article')
 })
 
 it('opens a daily issue with a dated lead story, then linked contents and articles', async () => {
@@ -99,12 +100,11 @@ it('opens a daily issue with a dated lead story, then linked contents and articl
       issueNumber: 37,
     }),
   )
-  const svg = strFromU8(files['OEBPS/images/cover.svg'])
-  expect(svg).toContain('Morning Reading')
-  expect(svg).toContain('December 30, 2026')
-  expect(svg).toContain('No. 37')
-  expect(svg).toContain('A &amp; B')
-  expect(svg).toContain('New science &amp; research.')
+  const cover = strFromU8(files['OEBPS/cover.xhtml'])
+  expect(cover).toContain('Morning Reading')
+  expect(cover).toContain('Wednesday, December 30')
+  expect(cover).toContain('No. 37')
+  expect(cover).toContain('Top story: A &amp; B')
   const opf = new DOMParser().parseFromString(
     strFromU8(files['OEBPS/content.opf']),
     'application/xml',
@@ -119,13 +119,42 @@ it('opens a daily issue with a dated lead story, then linked contents and articl
   expect(strFromU8(files['OEBPS/nav.xhtml'])).toContain('article-02.xhtml')
 })
 
-it('does not end the lead story summary at a shortened month', async () => {
-  const lead = markdownToArticle({
-    title: 'Snow',
-    content: 'Snow covers the shore of the big lake in this Dec. 16 photo. More follows.',
-  })
-  const files = unzipSync(await buildDigestEpub([lead], { issueNumber: 1 }))
-  const words = strFromU8(files['OEBPS/images/cover.svg']).replace(/<[^>]*>/g, ' ')
-  expect(words.replace(/\s+/g, ' ')).toContain('Dec. 16 photo. ')
-  expect(words).not.toContain('More')
+// Amazon delivers a book that holds an SVG like a PDF: no cover, and text that cannot be resized.
+it('never puts an SVG in a book, and gives every book a JPEG cover', async () => {
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><rect width="9" height="9"/></svg>'
+  const fetch = async () => new Response(svg)
+  const content = 'Look.\n\n![A square](https://example.org/a.svg)'
+  const story = markdownToArticle({ title: 'Shapes', content })
+  const books = [
+    (await prepareSend('send_article', { title: 'Shapes', content }, { fetch })).bytes,
+    (await prepareSend('send_file', { filename: 'a.svg', base64_content: btoa(svg) })).bytes,
+    await buildDigestEpub([story], { issueNumber: 1, fetch }),
+  ]
+  for (const book of books) {
+    const files = unzipSync(book)
+    expect(Object.keys(files).filter((path) => path.endsWith('.svg'))).toEqual([])
+    expect(files['OEBPS/images/article-01-1.png']).toBeDefined()
+    for (const [path, bytes] of Object.entries(files))
+      if (/\.(opf|xhtml)$/.test(path)) expect(strFromU8(bytes)).not.toMatch(/svg/i)
+    const cover = files['OEBPS/images/cover.jpg']
+    expect([...cover.subarray(0, 3)]).toEqual([255, 216, 255])
+    expect(strFromU8(files['OEBPS/content.opf'])).toContain(
+      'href="images/cover.jpg" media-type="image/jpeg" properties="cover-image"',
+    )
+  }
+})
+
+it('draws covers for any title, and the same one each time', async () => {
+  const draw = (title: string, subtitle = '') =>
+    coverSvg({ kicker: 'Pressline', title, subtitle, count: '1 article' })
+  const words = (svg: string) => [...svg.matchAll(/<text[^>]*>([^<]*)/g)].map(([, text]) => text)
+  expect(await draw('Moon')).toBe(await draw('Moon'))
+  expect(await draw('Moon')).not.toBe(await draw('Sun'))
+  // The fonts lack these accents, so the plain letters stand in.
+  expect(words(await draw('Dvořák in Łódź')).join(' ')).toContain('Dvorák in Lódz')
+  // No letter is dropped in silence. A title in another alphabet leaves the picture alone.
+  expect(words(await draw('午後の読書 2'))).toEqual(['', 'PRESSLINE', 'Pressline', '1 article'])
+  const long = await draw('word '.repeat(90) + 'x'.repeat(200))
+  expect(words(long).join(' ')).toContain('…')
 })

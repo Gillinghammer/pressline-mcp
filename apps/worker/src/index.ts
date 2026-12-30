@@ -1,3 +1,5 @@
+import { useRenderer } from '@pressline/core'
+import renderer from '@resvg/resvg-wasm/index_bg.wasm'
 import { oauth } from './oauth.js'
 import { z } from 'zod'
 import { admin } from './admin.js'
@@ -19,6 +21,8 @@ import { landing } from './landing.js'
 import { privacy, terms } from './legal.js'
 import { cleanId, pixelFrame, textPage } from './page.js'
 import { hostedSetup } from './setup.js'
+
+useRenderer(renderer)
 
 // The EEA, the UK and Switzerland. An unknown country counts too.
 const consentRegions = new Set(

@@ -371,7 +371,7 @@ The [Worker guide](apps/worker/README.md) covers who can send, opening real bill
 
 - Web pages can be up to 5 MB. Files can be up to 25 MB. Hosted email has a 25 MiB message limit after encoding, so hosted files need to stay under about 18 MB.
 - Each image has an 8 second timeout and a 3 MB limit. One edition tries up to 48 images and embeds up to 12 MB of them.
-- RGB and RGBA PNGs up to three megapixels are converted to grayscale, and so are the colors in static SVG. JPEGs are left for the Kindle to convert.
+- RGB and RGBA PNGs up to three megapixels are converted to grayscale. SVGs are redrawn as grayscale PNGs, because Amazon delivers a book that holds an SVG like a PDF, with text that cannot be resized. JPEGs are left for the Kindle to convert.
 - Scripts and interactive charts cannot run in a book. Pressline links back to the web version where it can.
 - `send_url` needs a page that loads without signing in. For a PDF link, download the file and use `send_file`.
 - Pressline rejects private IP addresses and checks every redirect. A DNS name can still resolve to a private address, so restrict outbound network access if you run it for untrusted users.

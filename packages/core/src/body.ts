@@ -81,7 +81,7 @@ export async function renderBody(
         const asset = design ?? (url && (await fetchAndProcessImage(url, options)))
         if (!asset || asset.bytes.length > budget.remaining) return
         budget.remaining -= asset.bytes.length
-        const ext = asset.mimeType === 'image/svg+xml' ? 'svg' : asset.mimeType.split('/')[1]
+        const ext = asset.mimeType.split('/')[1]
         const path = `images/${prefix}-${start + offset + 1}.${ext}`
         assets.set(path, asset)
         paths.set(img, path)

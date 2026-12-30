@@ -1,8 +1,8 @@
 import { strToU8, zipSync, type Zippable } from 'fflate'
 import { renderBody, webUrl } from './body.js'
 import { processImage } from './images.js'
-import { cover, declaration, numberLabel, page, styles, xml } from './layout.js'
-import { newspaperCover } from './newspaper.js'
+import { cover } from './cover.js'
+import { declaration, numberLabel, page, styles, xml } from './layout.js'
 import type { Article, Design, EpubOptions, ImageAsset } from './types.js'
 
 type Entry = { href: string; title: string; children?: Entry[] }
@@ -103,15 +103,33 @@ async function build(articles: Article[], options: EpubOptions, design?: ImageAs
   const chapter = (path: string, name: string, html: string) =>
     add(path, page(name, html), 'application/xhtml+xml', '', true)
   add('styles.css', styles, 'text/css')
-  add(
-    'images/cover.svg',
-    daily
-      ? newspaperCover(title, date, issueNumber, articles)
-      : cover(title, options.subtitle || subtitle, issue, contents),
-    'image/svg+xml',
-    'cover-image',
+  const count = articles.length + (articles.length === 1 ? ' article' : ' articles')
+  const front = daily
+    ? {
+        kicker: date.toLocaleDateString('en-US', {
+          timeZone: 'UTC',
+          weekday: 'long',
+          month: 'long',
+          day: 'numeric',
+        }),
+        number: 'No. ' + issueNumber,
+        title,
+        subtitle: 'Top story: ' + articles[0].title,
+        count,
+      }
+    : {
+        kicker: articles.length === 1 ? contents[0].source : issue,
+        title,
+        subtitle: options.subtitle || subtitle,
+        count,
+      }
+  add('images/cover.jpg', await cover(front), 'image/jpeg', 'cover-image')
+  const words = [front.kicker, front.number, title, front.subtitle, count].filter(Boolean)
+  chapter(
+    'cover.xhtml',
+    'Cover',
+    `<img class="cover" src="images/cover.jpg" alt="${xml(words.join('. '))}"/>`,
   )
-  chapter('cover.xhtml', 'Cover', `<img class="cover" src="images/cover.svg" alt="${xml(title)}"/>`)
   if (!daily)
     chapter(
       'intro.xhtml',
@@ -177,7 +195,7 @@ export function buildDigestEpub(articles: Article[], options: EpubOptions = {}) 
 }
 
 export async function buildDesignEpub(design: Design, options: EpubOptions = {}) {
-  const image = processImage(design.bytes, design.filename)
+  const image = await processImage(design.bytes, design.filename)
   if (!image) throw new Error('Invalid or unsupported design image')
   const title = design.title || options.title || design.filename
   const html = `<img alt="${xml(title)}"/>${design.notes ? '<p>' + xml(design.notes) + '</p>' : ''}`

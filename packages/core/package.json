@@ -14,9 +14,11 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "fflate": "^0.8",
-    "linkedom": "^0.18",
     "@mozilla/readability": "^0.6",
+    "@resvg/resvg-wasm": "^2.6.2",
+    "fflate": "^0.8",
+    "jpeg-js": "^0.4.4",
+    "linkedom": "^0.18",
     "marked": "^18",
     "zod": "^4"
   }

@@ -2,6 +2,7 @@ import { DOMParser } from 'linkedom'
 import { gifToPng } from './gif.js'
 import { download } from './http.js'
 import { grayscalePng } from './png.js'
+import { svgToPng } from './raster.js'
 import type { ImageAsset, ImageOptions } from './types.js'
 
 const limit = 3 * 1024 * 1024
@@ -82,10 +83,13 @@ function staticSvg(bytes: Uint8Array) {
     return result + '</' + tag + '>'
   }
   const svg = render(root as unknown as Element, 0)
-  return visible ? new TextEncoder().encode(svg) : null
+  return visible ? svg : null
 }
 
-export function processImage(bytes: Uint8Array, filename: string): ImageAsset | null {
+export async function processImage(
+  bytes: Uint8Array,
+  filename: string,
+): Promise<ImageAsset | null> {
   try {
     if (!bytes.length || bytes.length > limit) return null
     const stem =
@@ -109,7 +113,9 @@ export function processImage(bytes: Uint8Array, filename: string): ImageAsset | 
     )
       return { bytes, filename: stem + '.jpg', mimeType: 'image/jpeg' }
     const svg = staticSvg(bytes)
-    return svg ? { bytes: svg, filename: stem + '.svg', mimeType: 'image/svg+xml' } : null
+    return svg
+      ? { bytes: await svgToPng(svg), filename: stem + '.png', mimeType: 'image/png' }
+      : null
   } catch {
     return null
   }
@@ -121,7 +127,7 @@ export async function fetchAndProcessImage(
 ): Promise<ImageAsset | null> {
   try {
     const image = await download(url, limit, 8000, options.fetch)
-    return processImage(image.bytes, new URL(image.url).pathname)
+    return await processImage(image.bytes, new URL(image.url).pathname)
   } catch {
     return null
   }

@@ -62,25 +62,25 @@ test('redirects to local addresses, failed requests and oversized images are ski
   }
 })
 
-test('PNG conversion preserves alpha and computes luminance', () => {
-  const image = processImage(pixel, '../test.jpg')!
+test('PNG conversion preserves alpha and computes luminance', async () => {
+  const image = (await processImage(pixel, '../test.jpg'))!
   expect(image.filename).toBe('test.png')
   expect(image.bytes[25]).toBe(4)
   expect([...unzlibSync(image.bytes.subarray(41, -16))]).toEqual([0, 76, 128])
 })
 
-test('a GIF becomes a gray PNG of its first frame', () => {
-  const scanlines = (gif: Uint8Array) => [
-    ...unzlibSync(processImage(gif, 'moving.gif')!.bytes.subarray(41, -16)),
+test('a GIF becomes a gray PNG of its first frame', async () => {
+  const scanlines = async (gif: Uint8Array) => [
+    ...unzlibSync((await processImage(gif, 'moving.gif'))!.bytes.subarray(41, -16)),
   ]
-  expect(scanlines(animation)).toEqual([0, 76, 150, 29, 0, 255, 255, 76])
+  expect(await scanlines(animation)).toEqual([0, 76, 150, 29, 0, 255, 255, 76])
   // Nine rows, each 10 lighter than the last, stored out of order.
   const interlaced =
     'R0lGODdhAQAJAIMAAAAAAAoKChQUFB4eHigoKDIyMjw8PEZGRlBQUAAAAAAAAAAAAAAAAAAAAAAAAAAAACwAAAAAAQAJAAAIDQABBBAwgEABAwcQBAQAOw=='
-  expect(scanlines(fromBase64(interlaced)).filter((_, i) => i % 2)).toEqual([
+  expect((await scanlines(fromBase64(interlaced))).filter((_, i) => i % 2)).toEqual([
     0, 10, 20, 30, 40, 50, 60, 70, 80,
   ])
-  expect(processImage(animation.subarray(0, 30), 'cut.gif')).toBeNull()
+  expect(await processImage(animation.subarray(0, 30), 'cut.gif')).toBeNull()
 })
 
 test('a post keeps every picture, with alt text and without file names as captions', async () => {
@@ -137,16 +137,21 @@ test('a post keeps every picture, with alt text and without file names as captio
   )
 })
 
-test('SVG uses only static geometry and text', () => {
+test('an SVG becomes a gray PNG, using only its static geometry and text', async () => {
   const svg =
     '<svg onload="evil()" viewBox="0 0 100 100"><script>evil()</script><image href="external"/>' +
-    '<rect width="10" height="10" fill="url(external)"/><text>A &amp; B</text></svg>'
-  const result = processImage(new TextEncoder().encode(svg), 'x.png')!
-  expect(result.mimeType).toBe('image/svg+xml')
-  const text = new TextDecoder().decode(result.bytes)
-  expect(text).toContain('viewBox')
-  expect(text).toContain('A &amp; B')
-  expect(text).not.toMatch(/evil|external|script/)
+    '<rect width="50" height="100" fill="#f00"/><text x="60" y="50">A &amp; B</text></svg>'
+  const result = (await processImage(new TextEncoder().encode(svg), 'x.svg'))!
+  expect(result).toMatchObject({ mimeType: 'image/png', filename: 'x.png' })
+  const view = new DataView(result.bytes.buffer, result.bytes.byteOffset)
+  expect([view.getUint32(16), view.getUint32(20)]).toEqual([1200, 1200])
+  const rows = unzlibSync(result.bytes.subarray(41, -16))
+  const row = (y: number) => rows.subarray(y * 1201 + 1, (y + 1) * 1201)
+  // Red is dark gray, the empty half is white, and the label left ink.
+  expect([row(10)[10], row(10)[1100]]).toEqual([76, 255])
+  expect(Math.min(...row(540).subarray(700))).toBeLessThan(60)
+  const empty = '<svg xmlns="http://www.w3.org/2000/svg"><script>evil()</script></svg>'
+  expect(await processImage(new TextEncoder().encode(empty), 'x.svg')).toBeNull()
 })
 
 test('interactive graphics retain descriptive links to the web edition', () => {
