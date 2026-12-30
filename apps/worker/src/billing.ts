@@ -36,7 +36,7 @@ async function stripe(env: Env, path: string, body?: URLSearchParams): Promise<u
     method: body ? 'POST' : 'GET',
     headers: { Authorization: 'Bearer ' + env.STRIPE_SECRET_KEY },
     body,
-    redirect: 'error',
+    redirect: 'manual',
   })
   if (!response.ok) throw new HttpError(502, 'Stripe request failed. Try again later.')
   return response.json()
