@@ -23,7 +23,7 @@ const shapes = new Set([
 const attrs = new Set(
   (
     'x y width height rx ry cx cy r x1 x2 y1 y2 dx dy points d transform fill ' +
-    'stroke stroke-width stroke-linecap stroke-linejoin ' +
+    'stroke stroke-width ' +
     'fill-rule font-size font-family font-weight text-anchor'
   ).split(' '),
 )
@@ -57,7 +57,59 @@ const share = (value: string | null) => {
 }
 const pixels = (value: string | null) =>
   /^\s*[\d.]+(px)?\s*$/.test(value ?? '') ? parseFloat(value!) : 0
-type Paint = { layer: number; fill: number; stroke: number; dash: string }
+
+/** No less than the length of a shape's outline, or NaN if that is not clear. Curves count as their control lines. */
+function outline(el: Element) {
+  const [w, h, x1, y1, x2, y2, r, rx, ry] = 'width height x1 y1 x2 y2 r rx ry'
+    .split(' ')
+    .map((name) => parseFloat(el.getAttribute(name) ?? '0'))
+  const tag = el.localName
+  if (tag === 'rect') return 2 * (w + h)
+  if (tag === 'line') return Math.hypot(x2 - x1, y2 - y1)
+  if (tag === 'circle' || tag === 'ellipse') return 7 * Math.max(r, rx, ry)
+  const path = tag === 'path' ? el.getAttribute('d') : 'M' + el.getAttribute('points') + 'Z'
+  if (tag === 'text' || tag === 'tspan' || !path) return NaN
+  const sizes: Record<string, number> = { m: 2, l: 2, t: 2, h: 1, v: 1, s: 4, q: 4, c: 6, a: 7 }
+  let [length, atX, atY, startX, startY] = [0, 0, 0, 0, 0]
+  for (const [, command, rest] of path.matchAll(/([a-df-z])([^a-df-z]*)/gi)) {
+    const kind = command.toLowerCase()
+    const move = (toX: number, toY: number) => {
+      length += Math.hypot(toX - atX, toY - atY)
+      ;[atX, atY] = [toX, toY]
+    }
+    if (kind === 'z') {
+      move(startX, startY)
+      continue
+    }
+    const numbers = (rest.match(/[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi) ?? []).map(Number)
+    const size = sizes[kind]
+    // The flags of an arc can run into the next number, so its parts are not certain.
+    if (!size || (kind === 'a' && numbers.length % 7)) return NaN
+    for (let i = 0; i + size <= numbers.length; i += size) {
+      const part = numbers.slice(i, i + size)
+      const [fromX, fromY] = command === kind ? [atX, atY] : [0, 0]
+      if (kind === 'h') move(fromX + part[0], atY)
+      else if (kind === 'v') move(atX, fromY + part[0])
+      else if (kind === 'a') {
+        const before = length
+        move(fromX + part[5], fromY + part[6])
+        length += 7 * Math.max(Math.abs(part[0]), Math.abs(part[1]), length - before)
+      } else for (let k = 0; k < size; k += 2) move(fromX + part[k], fromY + part[k + 1])
+      if (kind === 'm' && !i) [startX, startY] = [atX, atY]
+    }
+  }
+  // A smooth curve has a hidden control point as far out as the one before it.
+  return /[st]/i.test(path) ? 3 * length : length
+}
+
+type Paint = {
+  layer: number
+  fill: number
+  stroke: number
+  dash: string
+  cap: string
+  join: string
+}
 
 /**
  * Rebuilds a static subset. Never forwards active content, CSS, DTDs or resource references.
@@ -77,14 +129,11 @@ function staticSvg(bytes: Uint8Array) {
     box.length === 4 && box.every(Number.isFinite)
       ? box
       : [0, 0, pixels(root.getAttribute('width')), pixels(root.getAttribute('height'))]
-  // Dashes too fine to see can take longer to draw than everything else together.
-  const seen = (dash: string) =>
-    dash.split(/[\s,]+/).reduce((sum, part) => sum + (parseFloat(part) || 0), 0) >
-    Math.max(view[2], view[3]) / 2000
-  let [count, labels, letters, dashed] = [0, 0, 0, 0]
+  let [count, labels, letters, dashes] = [0, 0, 0, 0]
   const undrawn: string[] = []
   function render(el: Element, depth: number, above: Paint): string {
-    const tag = el.localName
+    // Styles on the svg element apply to everything inside, as they do on a group.
+    const tag = depth ? el.localName : 'g'
     if (depth > 64 || !shapes.has(tag)) return ''
     const group = tag === 'g'
     if (!group && tag !== 'title' && tag !== 'desc') count++
@@ -92,6 +141,8 @@ function staticSvg(bytes: Uint8Array) {
     // A see-through group needs a page of its own in memory. Fading each shape instead needs none.
     const paint = {
       layer: above.layer * share(own('opacity')),
+      cap: own('stroke-linecap') ?? above.cap,
+      join: own('stroke-linejoin') ?? above.join,
       fill: own('fill-opacity') ? share(own('fill-opacity')) : above.fill,
       stroke: own('stroke-opacity') ? share(own('stroke-opacity')) : above.stroke,
       dash: own('stroke-dasharray')?.slice(0, 64) ?? above.dash,
@@ -109,7 +160,20 @@ function staticSvg(bytes: Uint8Array) {
     if (!group) {
       if (paint.layer * paint.fill < 1) add('fill-opacity', String(paint.layer * paint.fill))
       if (paint.layer * paint.stroke < 1) add('stroke-opacity', String(paint.layer * paint.stroke))
-      if (paint.dash && seen(paint.dash) && ++dashed <= 300) add('stroke-dasharray', paint.dash)
+      // Each round corner or end adds many points. On a path this long they cannot be told apart.
+      if ((own('d') ?? own('points') ?? '').length <= 20_000) {
+        if (paint.cap) add('stroke-linecap', paint.cap.slice(0, 20))
+        if (paint.join) add('stroke-linejoin', paint.join.slice(0, 20))
+      }
+      if (paint.dash) {
+        // Every dash is a shape of its own. Past a limit the lines are drawn solid.
+        const pattern = paint.dash.split(/[\s,]+/).reduce((sum, part) => sum + parseFloat(part), 0)
+        const more = outline(el) / pattern
+        if (more >= 0 && dashes + more <= 5000) {
+          dashes += more
+          add('stroke-dasharray', paint.dash)
+        }
+      }
     }
     result += '>'
     if (tag === 'text') {
@@ -126,26 +190,17 @@ function staticSvg(bytes: Uint8Array) {
     }
     return result + '</' + tag + '>'
   }
-  const start = {
-    layer: share(root.getAttribute('opacity')),
+  const inside = render(root as unknown as Element, 0, {
+    layer: 1,
     fill: 1,
     stroke: 1,
-    dash: root.getAttribute('stroke-dasharray')?.slice(0, 64) ?? '',
-  }
-  const inside = Array.from(root.childNodes as unknown as Iterable<Element>)
-    .map((child) => (child.nodeType === 1 ? render(child, 1, start) : ''))
-    .join('')
-  // Styles on the svg element itself, such as fill="none", apply to everything inside.
-  const outer = ['fill', 'stroke', 'stroke-width', 'font-size', 'font-family', 'font-weight']
-    .map((name) => [name, root.getAttribute(name)] as const)
-    .filter(([, value]) => value && value.length <= 300 && !/url\s*\(|[\\:;]|\/\*/i.test(value))
-    .map(
-      ([name, value]) => ` ${name}="${xml(name === 'font-family' ? value! : grayPaint(value!))}"`,
-    )
-    .join('')
+    dash: '',
+    cap: '',
+    join: '',
+  })
   if (!count || count > 10_000 || labels > 1000 || letters > 20_000 || inside.length > 400_000)
     return null
-  return { inside: `<g${outer}>${inside}</g>`, view, undrawn }
+  return { inside, view, undrawn }
 }
 
 export async function processImage(

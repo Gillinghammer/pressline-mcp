@@ -194,6 +194,20 @@ it('refuses drawings that would use up the memory of a Worker, and keeps thin on
     const view = new DataView(bytes.buffer, bytes.byteOffset)
     expect(view.getUint32(16) * view.getUint32(20)).toBeLessThanOrEqual(1200 * 1600)
   }
+  // Styles on the svg element reach what is inside, and a dashed line keeps its gaps unless it has
+  // far more of them than a page could show.
+  const ink = async (inside: string, more = '') => {
+    const source = strFromU8(svg(inside)).replace('<svg', '<svg ' + more)
+    const { bytes } = (await processImage(new TextEncoder().encode(source), 'a.svg'))!
+    return unzlibSync(bytes.subarray(41, -16)).reduce((sum, gray) => sum + 255 - gray, 0)
+  }
+  const middle = '<text x="85" y="50">mmmm</text>'
+  expect(await ink(middle, 'text-anchor="middle"')).toBeGreaterThan(1.3 * (await ink(middle)))
+  const rule = (end: number, dash: string) =>
+    ink(`<path d="M0 45H${end}" stroke="#000" stroke-width="9" stroke-dasharray="${dash}"/>`)
+  const solid = await rule(90, '')
+  expect((await rule(90, '5 5')) / solid).toBeCloseTo(0.5, 1)
+  expect(await rule(900_000, '0.6 0.4')).toBe(solid)
   // A group that is half see-through, twice, leaves a quarter of the ink.
   const faded = '<g opacity="0.5"><g opacity="50%"><rect width="90" height="90"/></g></g>'
   const { bytes } = (await processImage(svg(faded), 'a.svg'))!
