@@ -28,6 +28,8 @@ export interface ImageAsset {
   bytes: Uint8Array
   filename: string
   mimeType: string
+  /** Words in the picture that our fonts cannot draw. They go below it, in the reader's font. */
+  labels?: string[]
 }
 export interface ImageOptions {
   fetch?: Fetcher

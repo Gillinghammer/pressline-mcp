@@ -1,6 +1,6 @@
-import { boldWidths, serifWidths, symbolWidths } from './fonts.js'
+import { sansWidths, serifWidths, symbolWidths } from './fonts.js'
 import { xml } from './layout.js'
-import { svgToJpeg } from './raster.js'
+import { canDraw, plainLetters, svgToJpeg } from './raster.js'
 
 const [width, height] = [1200, 1600]
 const serif = 'font-family="Pressline Serif" font-weight="600"'
@@ -27,17 +27,14 @@ function random(seed: string) {
 }
 
 /** The text as the fonts can draw it, or nothing if they lack a character that carries meaning. */
-function drawable(text: string | undefined, widths: Record<string, number>) {
+function drawable(text = '') {
   // Page titles come from the web and can be any length. A cover never shows this much.
-  const plain = (text ?? '')
-    .slice(0, 400)
-    .normalize('NFC')
-    .replace(/[\p{Extended_Pictographic}\p{Cf}\p{Cc}\p{Cs}\ufe0f]/gu, (c) =>
-      c in widths || c in symbolWidths || /\s/.test(c) ? c : '',
-    )
-    .replace(/\s+/g, ' ')
+  const plain = plainLetters(text.slice(0, 400).normalize('NFC'))
+    // Emoji, and the invisible characters that join them. Older signs such as a minus are not here.
+    .replace(/[\u{1f000}-\u{1faff}\p{Cf}\p{Cs}\ufe0f]/gu, '')
+    .replace(/[\s\p{Cc}]+/gu, ' ')
     .trim()
-  return Array.from(plain).every((c) => c in widths || c in symbolWidths) ? plain : ''
+  return canDraw(plain) ? plain : ''
 }
 
 /** Breaks text into lines at the largest size that fits. The smallest size may cut the end off. */
@@ -48,7 +45,10 @@ function fit(
 ) {
   const across = 1060
   const wide = (value: string) =>
-    Array.from(value).reduce((sum, c) => sum + (widths[c] ?? symbolWidths[c] ?? 100), 0)
+    Array.from(value).reduce(
+      (sum, c) => sum + (widths[c] ?? sansWidths[c] ?? symbolWidths[c] ?? 100),
+      0,
+    )
   const smallest = sizes.at(-1)!
   // A web address or a file name can be one very long word.
   const words = text.split(' ').flatMap((word) => {
@@ -133,9 +133,9 @@ function scene(seed: string, top: number) {
 }
 
 export function coverSvg(text: CoverText) {
-  const kicker = drawable(text.kicker, boldWidths).toUpperCase()
-  const title = drawable(text.title, serifWidths)
-  const subtitle = drawable(text.subtitle, boldWidths)
+  const kicker = drawable(text.kicker).toUpperCase()
+  const title = drawable(text.title)
+  const subtitle = drawable(text.subtitle)
   const label = (value: string, x: number, y: number, size: number, style = sans) =>
     `<text x="${x}" y="${y}" font-size="${size}" ${style}>${xml(value)}</text>`
   const end = `text-anchor="end" ${sans}`
@@ -144,21 +144,26 @@ export function coverSvg(text: CoverText) {
     label(text.number ?? '', 1130, 130, 38, end)
   if (kicker) {
     // Leave room for the issue number beside it.
-    const { lines } = fit(kicker, boldWidths, { sizes: [38], down: 38, most: 1 })
+    const { lines } = fit(kicker, sansWidths, { sizes: [38], down: 38, most: 1 })
     const short = Array.from(lines[0])
     art += label(short.length > 38 ? short.slice(0, 37).join('') + '…' : lines[0], 70, 130, 38)
   }
   let bottom = 170
   if (title) {
     const sizes = Array.from({ length: 28 }, (_, i) => 230 - i * 6)
-    const { size, lines } = fit(title, serifWidths, { sizes, down: 580, most: 7 })
+    // One font for the whole title. The serif lacks some letters, such as those of Vietnamese.
+    const [style, widths] = Array.from(title).every((c) => c in serifWidths || c in symbolWidths)
+      ? [serif, serifWidths]
+      : [sans, sansWidths]
+    // Room for the tails of letters such as g above the next line.
+    const step = 1.1
+    const { size, lines } = fit(title, widths, { sizes, down: 580 / step, most: 7 })
     for (const [i, line] of lines.entries())
-      art += label(line, 66, Math.round(bottom + size * (0.8 + i)), size, serif)
-    // Room for the tails of letters such as g.
-    bottom += size * (lines.length + 0.08)
+      art += label(line, 66, Math.round(bottom + size * (0.8 + i * step)), size, style)
+    bottom += size * (lines.length * step)
   }
   if (subtitle) {
-    const { lines } = fit(subtitle, boldWidths, { sizes: [42], down: 84, most: 2 })
+    const { lines } = fit(subtitle, sansWidths, { sizes: [42], down: 84, most: 2 })
     for (const [i, line] of lines.entries())
       art += label(line, 70, Math.round(bottom + 60 + i * 54), 42, `${sans} fill="#333"`)
     bottom += 60 + lines.length * 54

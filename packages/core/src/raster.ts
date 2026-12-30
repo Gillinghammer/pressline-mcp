@@ -1,6 +1,6 @@
 import { initWasm, Resvg } from '@resvg/resvg-wasm'
 import jpeg from 'jpeg-js'
-import { fontFiles } from './fonts.js'
+import { fontFiles, sansWidths, symbolWidths } from './fonts.js'
 import { encodePng } from './png.js'
 
 // Amazon cannot turn a book that holds an SVG into reflowable text. It delivers the book like a PDF,
@@ -32,10 +32,16 @@ function startRenderer() {
   return ready
 }
 
-const open = (svg: string, zoom = 1) =>
-  new Resvg(svg, {
+/** Mathematical italics and the like become the plain letters that the fonts have. */
+export const plainLetters = (text: string) =>
+  text.replace(/[\u{1d400}-\u{1d7ff}]/gu, (c) => c.normalize('NFKC'))
+export const canDraw = (text: string) =>
+  Array.from(text).every((c) => c in sansWidths || c in symbolWidths || /[\s\p{Cf}]/u.test(c))
+
+async function draw(svg: string) {
+  await startRenderer()
+  const drawing = new Resvg(svg, {
     background: 'white',
-    fitTo: { mode: 'zoom', value: zoom },
     font: {
       fontBuffers: buffers,
       defaultFontFamily: 'Pressline Sans',
@@ -44,9 +50,6 @@ const open = (svg: string, zoom = 1) =>
       serifFamily: 'Pressline Serif',
     },
   })
-
-function draw(svg: string, zoom?: number) {
-  const drawing = open(svg, zoom)
   try {
     const image = drawing.render()
     const { width, height, pixels } = image
@@ -58,21 +61,32 @@ function draw(svg: string, zoom?: number) {
 }
 
 export async function svgToJpeg(svg: string) {
-  await startRenderer()
-  const { width, height, pixels } = draw(svg)
+  const { width, height, pixels } = await draw(svg)
   return new Uint8Array(jpeg.encode({ data: pixels, width, height }, 88).data)
 }
 
 /** A gray PNG that fills a Kindle screen, whatever size the drawing says it is. */
-export async function svgToPng(svg: string) {
-  await startRenderer()
-  const drawing = open(svg)
-  const { width: wide, height: tall } = drawing
-  drawing.free()
-  // A thin line still needs one pixel.
-  const zoom = Math.max(Math.min(1200 / wide, 1600 / tall), 1 / Math.min(wide, tall))
-  if (!(wide * tall * zoom * zoom <= 2_000_000)) throw new Error('This drawing has no usable size')
-  const { width, height, pixels } = draw(svg, zoom)
+export async function svgToPng(inside: string, view: number[]) {
+  const svg = (attributes: string) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" ${attributes}>${inside}</svg>`
+  let [x, y, wide, tall] = view
+  if (!(wide > 0 && tall > 0)) {
+    // No size given. Measure what is drawn.
+    await startRenderer()
+    const drawing = new Resvg(svg('width="100" height="100"'), { font: { fontBuffers: buffers } })
+    const box = drawing.getBBox()
+    drawing.free()
+    if (!box) throw new Error('This drawing is empty')
+    ;[x, y, wide, tall] = [box.x, box.y, box.width || 1, box.height || 1]
+  }
+  const zoom = Math.min(1200 / wide, 1600 / tall)
+  // A thin line still gets one pixel.
+  const size = [wide, tall].map((side) => Math.max(1, Math.round(side * zoom)))
+  const { width, height, pixels } = await draw(
+    svg(
+      `width="${size[0]}" height="${size[1]}" viewBox="${x} ${y} ${wide} ${tall}" preserveAspectRatio="none"`,
+    ),
+  )
   const rows = new Uint8Array((width + 1) * height)
   for (let y = 0, from = 0, to = 0; y < height; y++) {
     to++ // Filter 0

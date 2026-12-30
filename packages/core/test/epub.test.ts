@@ -1,6 +1,6 @@
 import { it, expect, vi, afterEach } from 'vitest'
 import { DOMParser } from '@xmldom/xmldom'
-import { strFromU8, unzipSync } from 'fflate'
+import { strFromU8, unzipSync, unzlibSync } from 'fflate'
 import { prepareSend, deliver, buildDigestEpub, markdownToArticle } from '../src/index.js'
 import { coverSvg } from '../src/cover.js'
 import { serifWidths } from '../src/fonts.js'
@@ -153,7 +153,15 @@ it('draws covers for any title, and the same one each time', async () => {
   const words = (svg: string) => [...svg.matchAll(/<text[^>]*>([^<]*)/g)].map(([, text]) => text)
   expect(await draw('Moon')).toBe(await draw('Moon'))
   expect(await draw('Moon')).not.toBe(await draw('Sun'))
-  for (const title of ['Dvořák in Łódź', 'Price ≤ 5', 'Cost −10%', 'Война и мир', 'Σωκράτης'])
+  for (const title of [
+    'Dvořák in Łódź',
+    'Price ≤ 5',
+    'Cost −10%',
+    'Война и мир',
+    'Σωκράτης',
+    'Hồ Chí Minh',
+    'Low‐carbon',
+  ])
     expect(words(await draw(title)).join(' ')).toContain(title)
   expect(words(await draw('Launch 🚀 day')).join(' ')).toContain('Launch day')
   // No letter is dropped in silence. A title in another alphabet leaves the picture alone.
@@ -179,14 +187,32 @@ it('refuses drawings that would use up the memory of a Worker, and keeps thin on
   expect(await processImage(svg('<text>a</text>'.repeat(1001)), 'a.svg')).toBeNull()
   expect(await processImage(svg('<path d="M0 0h9"/>'.repeat(10_001)), 'a.svg')).toBeNull()
   expect(await processImage(svg(`<text>${'word '.repeat(5000)}</text>`), 'a.svg')).toBeNull()
-  const layers = '<g opacity="0.5">'.repeat(5) + '<path d="M0 0h9"/>' + '</g>'.repeat(5)
-  expect(await processImage(svg(layers), 'a.svg')).toBeNull()
   const line = '<rect width="4000" height="1"/>'
   expect(await processImage(svg(line, '0 0 4000 1'), 'a.svg')).not.toBeNull()
-  expect(await processImage(svg(line, '0 0 90000000 1'), 'a.svg')).toBeNull()
+  for (const box of ['0 0 4000 0.3', '0 0 90000000 1', '0 0 1.49 1.49']) {
+    const { bytes } = (await processImage(svg(line, box), 'a.svg'))!
+    const view = new DataView(bytes.buffer, bytes.byteOffset)
+    expect(view.getUint32(16) * view.getUint32(20)).toBeLessThanOrEqual(1200 * 1600)
+  }
+  // A group that is half see-through, twice, leaves a quarter of the ink.
+  const faded = '<g opacity="0.5"><g opacity="50%"><rect width="90" height="90"/></g></g>'
+  const { bytes } = (await processImage(svg(faded), 'a.svg'))!
+  expect(unzlibSync(bytes.subarray(41, -16))[600]).toBe(191)
   // Labels in Greek and mathematics stay different from each other.
   const drawn = await Promise.all(
-    ['α', 'β', '≤', '≥', '→'].map((c) => processImage(svg(`<text y="50">${c}</text>`), 'a.svg')),
+    ['α', 'β', '≤', '≥', '→', '✓', '✗', '𝑥'].map((c) =>
+      processImage(svg(`<text y="50">${c}</text>`), 'a.svg'),
+    ),
   )
-  expect(new Set(drawn.map((image) => String(image!.bytes))).size).toBe(5)
+  expect(new Set(drawn.map((image) => String(image!.bytes))).size).toBe(8)
+  // Other alphabets are written out below the picture instead.
+  const { bytes: book } = await prepareSend('send_file', {
+    filename: 'a.svg',
+    base64_content: Buffer.from(svg('<text y="50">東京 5</text><text>Tokyo</text>')).toString(
+      'base64',
+    ),
+  })
+  expect(strFromU8(unzipSync(book)['OEBPS/article-01.xhtml'])).toContain(
+    '<p>Labels in this picture: 東京 5</p>',
+  )
 })

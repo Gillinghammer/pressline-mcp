@@ -156,8 +156,9 @@ export async function renderBody(
       if (!path) return [{ html: caption || 'Illustration' }]
       // A file name with a number in it, such as IMG_2041, says nothing about the picture.
       const description = (fileName && /\d/.test(alt) ? '' : alt) || 'Illustration'
+      const labels = assets.get(path)?.labels
       return block(
-        `<figure class="figure-block"><img src="${path}" alt="${xml(description)}"/>${caption && `<figcaption>Figure ${++count}: ${caption}</figcaption>`}</figure>`,
+        `<figure class="figure-block"><img src="${path}" alt="${xml(description)}"/>${caption && `<figcaption>Figure ${++count}: ${caption}</figcaption>`}</figure>${labels ? `<p>Labels in this picture: ${xml(labels.join(' · '))}</p>` : ''}`,
       )
     }
     if (tag === 'a') {

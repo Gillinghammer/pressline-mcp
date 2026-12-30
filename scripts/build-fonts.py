@@ -13,7 +13,7 @@ from fontTools.varLib.instancer import instantiateVariableFont
 latin = {*range(0x20, 0x7F), *range(0xA0, 0x250), *range(0x1E00, 0x1F00), *range(0x2010, 0x2045)}
 latin |= {0x20AC, 0x2122, 0x2212}
 # What the first two lack: Greek, Cyrillic, arrows, mathematics and shapes.
-others = {*range(0x370, 0x530), *range(0x2070, 0x20C0), *range(0x2100, 0x2300), *range(0x2500, 0x2700)}
+others = {*range(0x370, 0x530), *range(0x2070, 0x20C0), *range(0x2100, 0x2300), *range(0x2500, 0x27C0), *range(0x27F0, 0x2A00)}
 
 
 def build(name, family, weight, wanted):
@@ -54,6 +54,6 @@ Path('packages/core/src/fonts.ts').write_text(
     + ''.join(f"const {n} =\n  '{f[0]}'\n" for n, f in zip(['serif', 'sans', 'bold', 'symbols'], fonts))
     + 'export const fontFiles = () =>\n  [serif, sans, bold, symbols].map((font) => Uint8Array.from(atob(font), (c) => c.charCodeAt(0)))\n'
     + '\n/** How wide each character is, in hundredths of the font size. */\n'
-    + ''.join(f'export const {n}Widths: Record<string, number> = JSON.parse(\n  {json.dumps(text(fonts[i][1]), ensure_ascii=False)},\n)\n' for n, i in [('serif', 0), ('bold', 2), ('symbol', 3)])
+    + ''.join(f'export const {n}Widths: Record<string, number> = JSON.parse(\n  {json.dumps(text(fonts[i][1]), ensure_ascii=False)},\n)\n' for n, i in [('serif', 0), ('sans', 2), ('symbol', 3)])
 )
 print([len(f[0]) * 3 // 4 for f in fonts], [len(f[1]) for f in fonts])
