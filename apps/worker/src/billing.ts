@@ -34,9 +34,12 @@ export const price = '$5 a month or $50 a year'
 export function subscribeStep(env: Env, user: User) {
   if (!selling(env)) return billingClosed
   return user.mode === 'live' && user.billing_env === 'production'
-    ? `Sending needs a subscription, ${price}. Tell the reader the price and ask if they want the link. If they do, call start_checkout.`
-    : 'This key only builds previews. Create a new key at https://presslinemcp.com to subscribe.'
+    ? `Sending needs a subscription, ${price}. Tell the reader the price and ask if they want the link. If they do, call start_checkout. If they have already paid, do not give them another link. Payment can take a minute to show, so wait and call check_setup again.`
+    : oldKey
 }
+
+const oldKey =
+  'This key only builds previews. To subscribe, remove Pressline from your assistant, then add it again without a key and sign in by email. The steps are at https://presslinemcp.com/install.'
 
 export const checkoutPlan = z.enum(['month', 'year']).default('month')
 
@@ -60,8 +63,7 @@ export async function checkout(env: Env, user: User, plan: z.infer<typeof checko
       throw new HttpError(503, 'Test checkout not configured')
   } else {
     if (!selling(env)) throw new HttpError(403, billingClosed)
-    if (user.billing_env !== 'production' || user.mode !== 'live')
-      throw new HttpError(409, 'This key only builds previews. Create a new key to subscribe.')
+    if (user.billing_env !== 'production' || user.mode !== 'live') throw new HttpError(409, oldKey)
   }
   const site = 'https://presslinemcp.com/'
   const body = new URLSearchParams({

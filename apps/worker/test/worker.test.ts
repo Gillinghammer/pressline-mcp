@@ -680,7 +680,7 @@ it('sends people to an install page with steps, copy buttons and a loop for each
 })
 
 it('says the price and offers checkout before an unpaid reader is told setup is done', async () => {
-  const { db, env, issue, call, live, paid, request } = fixture()
+  const { db, env, issue, call, live, paid, request, lastUser } = fixture()
   live()
   env.EMAIL = { send: mail() }
   const key = await issue('live')
@@ -702,6 +702,20 @@ it('says the price and offers checkout before an unpaid reader is told setup is 
   expect(await call(key, 'start_checkout')).toMatchObject({
     checkout_url: 'https://checkout.stripe.com/example',
     setup_next_step: expect.stringContaining('check_setup'),
+  })
+  // The payment can arrive before the webhook, so nobody who paid is sent to pay again.
+  const waiting = await call(key, 'check_setup')
+  expect(waiting.subscribed).toBe(false)
+  expect(waiting.setup_next_step).toContain('do not give them another link')
+  // An old test key cannot subscribe. It is sent to sign in instead.
+  const old = await issue('test')
+  expect((await call(old, 'start_checkout')).content[0].text).toContain('/install')
+  // Paying before the Kindle is ready still shows as paid.
+  const early = await paid()
+  db.prepare('DELETE FROM recipients WHERE user_id=?').run(lastUser())
+  expect(await call(early, 'check_setup')).toMatchObject({
+    subscribed: true,
+    setup_complete: false,
   })
   // A subscriber is done, and can turn on the daily issue.
   const subscriber = await paid()
@@ -964,7 +978,7 @@ it('schedules only eligible newspapers once and preserves stories on preview or 
   expect(await call(reader, 'set_digest_schedule', daily)).not.toHaveProperty('isError')
   const refused = await call(preview, 'set_digest_schedule', daily)
   expect(refused.isError).toBe(true)
-  expect(refused.content[0].text).toContain('Daily delivery is still off')
+  expect(refused.content[0].text).toContain('Nothing was changed')
   expect((await call(preview, 'list_feeds')).schedule).toMatchObject({ enabled: false })
   // Turning it off always works. A schedule left from a subscription that ended sends nothing.
   expect(

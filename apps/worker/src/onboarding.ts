@@ -95,8 +95,7 @@ export async function setupState(env: Env, user: User, sender: string) {
   else if (!approved) next = `${approve(sender)} ${settings}`
   else if (!verified && sent) next = askArrival
   else if (!verified && user.access === 'preview' && (row?.preview_tests ?? 0) >= previewTestLimit)
-    next =
-      'You have used all your free test books. Ask if the reader wants a subscription link from start_checkout.'
+    next = 'You have used all your free test books. ' + subscribeStep(env, user)
   else if (!verified) next = 'Call send_test_book to send a short test book to the saved address.'
   // A verified Kindle is not enough. Without this the assistant says that setup is done.
   else if (user.access === 'preview') next = `The Kindle works. ${subscribeStep(env, user)}`
@@ -105,6 +104,7 @@ export async function setupState(env: Env, user: User, sender: string) {
     confirmed_amazon_approval: approved,
     test_sent: sent,
     kindle_verified: verified,
+    subscribed: user.access === 'paid',
     setup_complete: next === null,
     setup_next_step: next,
   }

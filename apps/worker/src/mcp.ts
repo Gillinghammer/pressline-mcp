@@ -216,7 +216,7 @@ async function execute(
     return {
       checkout_url: await checkoutLink(env, user, plan),
       setup_next_step:
-        'Share this link. When the reader says they have paid, call check_setup to confirm it.',
+        'Share this link. When the reader says they have paid, call check_setup. The payment went through when subscribed is true. It can take a minute, so if it is false, wait and check again. Do not give them a second link.',
     }
   }
   if (['add_feed', 'remove_feed', 'list_feeds', 'set_digest_schedule'].includes(name)) {
@@ -225,7 +225,10 @@ async function execute(
     // The hourly job skips accounts that cannot send, so say so now instead of missing every issue.
     if (name === 'set_digest_schedule' && args.enabled === true) {
       const refused = await refusal(env, user)
-      if (refused) throw new ToolError('Daily delivery is still off. ' + refused)
+      if (refused)
+        throw new ToolError(
+          'Nothing was changed. Daily issues only go out from an account that can send. ' + refused,
+        )
     }
     return withNewspaper(env, user.id, async (state, save) => {
       const result = await readable(() => manageNewspaper(state, name, args))
