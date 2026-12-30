@@ -49,7 +49,7 @@ export const clientScript = `
   }
 
   /* Campaign attribution. Records only the parameters named here, and only when one is present.
-     The first campaign is kept for 30 days, so a key made later still counts for it. */
+     The first campaign is kept for 30 days, so a later waitlist signup still counts for it. */
   const query = new URLSearchParams(location.search)
   const visit = {}
   for (const name of ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'ref', 'twclid']) {
@@ -108,7 +108,7 @@ export const clientScript = `
           try {
             localStorage.removeItem('pressline_visit')
           } catch {}
-        /* Removing the frame unloads the tag. The page stays, because it can hold a new key. */
+        /* Removing the frame unloads the tag without reloading the page. */
         if (before === 'yes') {
           for (const name of ['_twpid', '_twclid'])
             for (const domain of ['', '; domain=' + location.hostname, '; domain=.' + location.hostname])
@@ -136,7 +136,7 @@ export const clientScript = `
       if (result.active) {
         paidNotice.textContent = result.test
           ? 'Test payment confirmed. Test payments do not turn on sending.'
-          : 'Payment confirmed. Go back to the page with your key and finish the steps there.'
+          : 'Payment confirmed. Go back to your assistant and ask it to send something to your Kindle.'
         const mark = 'pressline_paid_' + checkoutId
         if (!result.test && !recall(mark)) {
           if (choice === 'yes') keep(mark, 1)
@@ -231,25 +231,15 @@ export const clientScript = `
     }
   })
 
-  /* Tabs for developers. The last one is for running it yourself. */
-  const showSetup = (root, client) =>
-    $$('[data-setup]', root).forEach((el) => (el.hidden = el.dataset.setup !== client))
+  /* Tabs for each assistant. */
   const tabs = $$('[role=tab]')
-  const select = (tab) => {
-    const { client } = tab.dataset
-    const self = client === 'self'
+  const select = (tab) =>
     tabs.forEach((other) => {
-      other.setAttribute('aria-selected', String(other === tab))
-      other.tabIndex = other === tab ? 0 : -1
+      const chosen = other === tab
+      other.setAttribute('aria-selected', String(chosen))
+      other.tabIndex = chosen ? 0 : -1
+      $('#' + other.getAttribute('aria-controls')).hidden = !chosen
     })
-    $('#setup').setAttribute('aria-labelledby', tab.id)
-    $('#hosted').hidden = self
-    $('#self-hosted').hidden = !self
-    if (self) return
-    $('#client-name').textContent = tab.textContent
-    $('[data-only]').hidden = client !== $('[data-only]').dataset.only
-    showSetup($('#hosted'), client)
-  }
   tabs.forEach((tab, i) => {
     tab.onclick = () => select(tab)
     tab.onkeydown = (event) => {
@@ -261,8 +251,11 @@ export const clientScript = `
       select(other)
     }
   })
+
+  /* The setup code for running it yourself. */
   const picker = $('#client')
-  picker.onchange = () => showSetup($('#self-hosted'), picker.value)
+  picker.onchange = () =>
+    $$('[data-setup]').forEach((el) => (el.hidden = el.dataset.setup !== picker.value))
   /* Some browsers restore an earlier choice when the page reloads. */
   picker.onchange()
 
@@ -298,119 +291,5 @@ export const clientScript = `
         submit.disabled = false
       }
     }
-
-  /* Checkout for the key and the plan on this page. The tab opens at once, so popup blockers allow it. */
-  let apiKey = 'YOUR_API_KEY'
-  const checkout = $('#issued-checkout')
-  const chosen = () => $(':checked', checkout)
-  /* A payment link for an earlier key or plan would charge for the wrong one. */
-  const resetCheckout = () => {
-    $('#subscribe').textContent = 'Subscribe for ' + chosen().dataset.price
-    $('#checkout-status').textContent = ''
-  }
-  if (checkout) checkout.onchange = resetCheckout
-  if (checkout) $('#subscribe').onclick = async () => {
-    const tell = teller($('#checkout-status'))
-    const tab = window.open('', '_blank')
-    if (tab) tab.opener = null
-    tell('Opening the payment page.')
-    const payingKey = apiKey
-    const plan = chosen().value
-    try {
-      const response = await fetch('/api/checkout', {
-        method: 'POST',
-        headers: { Authorization: 'Bearer ' + payingKey, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ plan }),
-      })
-      const result = await response.json()
-      if (!response.ok) throw new Error(result.error)
-      if (payingKey !== apiKey || plan !== chosen().value) {
-        if (tab) tab.close()
-        return
-      }
-      if (tab) {
-        tab.location = result.url
-        tell('The payment page is open in a new tab. Keep this page open until you have saved your key.')
-        return
-      }
-      /* The popup was blocked. Never leave this page, because it holds the only copy of the key. */
-      const link = document.createElement('a')
-      link.href = result.url
-      link.target = '_blank'
-      link.rel = 'noopener'
-      link.textContent = 'Open the payment page'
-      tell('Save your key first. ')
-      $('#checkout-status').append(link)
-    } catch {
-      if (tab) tab.close()
-      tell('The payment page did not open. Try again in a minute.', true)
-    }
-  }
-
-  /* The form for a new key. */
-  const form = $('#key-form')
-  const say = teller($('#key-status'))
-  form.onsubmit = async (event) => {
-    event.preventDefault()
-    const submit = $('button', form)
-    submit.disabled = true
-    say('Getting your key.')
-    try {
-      const response = await fetch('/api/keys', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          kindle_email: form.elements.kindle_email.value.trim(),
-          visit_id: await visitId(),
-          mode: form.elements.preview && form.elements.preview.checked ? 'test' : 'live',
-        }),
-      })
-      if (response.status === 400) {
-        say('That does not look like an email address. Your Kindle’s address ends in @kindle.com.', true)
-        return
-      }
-      if (response.status === 429) {
-        say((await response.json()).error, true)
-        return
-      }
-      if (!response.ok) throw new Error()
-      const key = await response.json()
-      const live = key.mode === 'live'
-      convert('SignUp', { conversion_id: crypto.randomUUID() })
-      $$('#hosted .line span').forEach((word) => {
-        word.textContent = word.textContent.replace(apiKey, key.api_key)
-      })
-      apiKey = key.api_key
-      $('#key-hint').textContent = 'Your key is filled in. Treat it like a password.'
-      $('#api-key').textContent = apiKey
-      /* The boxes in step 3 that hold the key. */
-      $$('[data-prefix]').forEach((el) => {
-        el.textContent = el.dataset.prefix + apiKey
-        for (const part of el.parentNode.children) part.hidden = part.matches('.wait')
-      })
-      $('#issued-preview').hidden = live
-      $('#issued-note').textContent = key.note
-        ? 'That address does not end in @kindle.com, so we cannot send to it. Get another key with your Kindle’s own address.'
-        : ''
-      if (checkout) {
-        checkout.hidden = !live
-        resetCheckout()
-      }
-      say('')
-      $('#new-key').hidden = true
-      $('#issued').hidden = false
-      $('#issued-title').focus()
-    } catch {
-      say('That did not work. Check your internet connection and try again.', true)
-    } finally {
-      submit.disabled = false
-    }
-  }
-  /* The last key stays in the snippets until a new one replaces it. */
-  $('#another-key').onclick = () => {
-    $('#issued').hidden = true
-    $('#new-key').hidden = false
-    form.elements.kindle_email.focus()
-  }
 })()
 `

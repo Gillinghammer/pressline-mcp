@@ -105,9 +105,6 @@ input::placeholder{color:#666;opacity:1}
 .pick{position:relative;margin-bottom:1rem}
 .pick select{appearance:none;-webkit-appearance:none;padding-right:3rem;cursor:pointer}
 .pick svg{position:absolute;right:1rem;bottom:1.05rem;pointer-events:none}
-.check{display:flex;align-items:flex-start;gap:.7rem;margin-top:1rem}
-.check input,.plans input{flex:none;width:1.5rem;min-height:1.5rem;height:1.5rem;margin:0;accent-color:var(--ink)}
-.check label{font-weight:400}
 .step form p,.step .fine{margin-top:.9rem}
 .step form .btn{margin-top:1.1rem}
 .step .said{margin-top:.75rem;font-weight:600}
@@ -119,17 +116,10 @@ pre{padding:1rem;font:400 .875rem/1.65 var(--mono);white-space:pre-wrap;overflow
 /* Wrapped code keeps its indent and breaks between words, never inside a flag such as --header. */
 .line{display:block}
 .line span{display:inline-block;max-width:100%;text-indent:0}
-.issued .code,.issued .btn.solid{margin-top:1rem}
-#issued-note:not(:empty),#issued-checkout{margin-top:1.25rem}
-.again{min-height:2.75rem;margin-top:.5rem}
 .paste{display:flex;align-items:center;justify-content:space-between;gap:.75rem;min-height:3.75rem;margin-top:.6rem;border:2px solid;border-radius:8px;padding:.35rem .35rem .35rem 1rem}
 .paste code{font-size:1rem;line-height:1.4}
 .paste .btn{flex:none}
-.wait{color:var(--soft)}
 
-/* The beginner steps. The title sits beside what to do, and above it on a phone. */
-.steps .step{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);column-gap:3.5rem}
-.steps .step+.step{border-top:2px solid}
 .step p+p{margin-top:.75rem}
 /* The daily newspaper. Its top rule is doubled, like the one on the cover. */
 #newspaper::before{height:14px;border-top-width:8px;border-bottom:2px solid}
@@ -146,18 +136,13 @@ pre{padding:1rem;font:400 .875rem/1.65 var(--mono);white-space:pre-wrap;overflow
 .soon{background:var(--ink);color:var(--ground);padding:1.1rem clamp(1.125rem,3vw,2.5rem)}
 .soon a{color:inherit}
 .soon :focus-visible{outline-color:var(--ground)}
-.clicks{padding-left:1.6rem;list-style:lower-alpha}
+.clicks{padding-left:1.6rem;list-style:decimal}
 .clicks li+li,details li+li{margin-top:.8rem}
-fieldset{min-width:0;margin:0;border:0;padding:0}
-legend{margin-bottom:.6rem;padding:0;font-weight:600}
-.plans{display:grid;grid-template-columns:repeat(auto-fit,minmax(11rem,1fr));gap:.6rem}
-.plans label{display:flex;gap:.7rem;border:2px solid;border-radius:8px;padding:.8rem .9rem;font-weight:400;cursor:pointer}
-.plans label:has(:checked){border-width:4px;padding:calc(.8rem - 2px) calc(.9rem - 2px)}
-/* A thick edge is the dot of a chosen one. It looks the same in every browser and in high contrast. */
-.plans input{appearance:none;-webkit-appearance:none;padding:0;border-radius:50%;cursor:pointer}
-.plans :checked{border-width:.5rem}
-.plans b{display:block}
-h4{margin:0 0 .6rem;font:600 1.5rem/1.12 var(--serif)}
+.clicks .code,.clicks .btn:not(.small){margin-top:.6rem}
+.clicks .btn:not(.small){display:flex;width:fit-content}
+.split.next{border-top:2px solid}
+.step .ask{margin-block:.75rem 1rem}
+.after{margin-top:1rem}
 details{margin-top:1.25rem}
 summary{display:list-item;padding-block:.6rem;font-weight:600;cursor:pointer}
 summary:hover{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:.2em}
@@ -199,9 +184,9 @@ details ul{padding-left:1.25rem}
   .hero{grid-template-columns:minmax(0,1fr);row-gap:2.75rem;padding-top:1.5rem}
   .paper{grid-template-columns:minmax(0,1fr);row-gap:2.5rem}
   .how{grid-template-columns:minmax(0,1fr);gap:1.75rem}
-  .two,.two.even,.last,.split,.steps .step{grid-template-columns:minmax(0,1fr)}
+  .two,.two.even,.last,.split{grid-template-columns:minmax(0,1fr)}
   .two .step+.step{border-left:0;border-top:1px solid var(--rule)}
-  .last,.split,.steps .step{row-gap:1.25rem}
+  .last,.split{row-gap:1.25rem}
   .prose{grid-template-columns:minmax(0,1fr);padding-top:1.5rem}
   .prose>*,.prose>h2{grid-area:auto}
   .prose>h2+*{margin-top:.75rem;border:0;padding-top:0}

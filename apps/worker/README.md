@@ -9,9 +9,11 @@ npm run dev
 
 ## Who can send email
 
+People sign in with an emailed link when they add the connector. API keys from before that still work, and `POST /api/keys` still makes them. An account that signs in is a preview until it has an active production subscription.
+
 | Key      | How it is made                                                                          | Can send to                                                               |
 | -------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| Preview  | Every public key while billing is closed, and any key without a production subscription | Nobody. It builds previews                                                |
+| Preview  | Every public key while billing is closed, and any key without a production subscription | Three test books in total. Otherwise it builds previews                   |
 | Paid     | A live key created while billing is open, with an active production subscription        | One `@kindle.com` or `@free.kindle.com` address, after a code confirms it |
 | Operator | `npm run admin -- operator-key ADDRESS`                                                 | Addresses in `TEST_RECIPIENT_ALLOWLIST`                                   |
 
@@ -62,17 +64,17 @@ To pause public signups with existing subscribers, switch only `STRIPE_ENV` back
 
 ## Campaign attribution
 
-A visit with `utm_source`, `utm_medium`, `utm_campaign`, `utm_content`, `utm_term`, `ref` or `twclid` in the address is stored in `utm_visits`. The browser keeps the ID of its first tagged visit for 30 days and sends it with a waitlist signup or a new key. The `conversions` table then records the first time each account signs up, starts checkout, pays and sends to a Kindle.
+A visit with `utm_source`, `utm_medium`, `utm_campaign`, `utm_content`, `utm_term`, `ref` or `twclid` in the address is stored in `utm_visits`. The browser keeps the ID of its first tagged visit for 30 days and sends it with a waitlist signup. `POST /api/keys` accepts it too. Accounts made through the email sign-in are not linked to a visit yet, so `report` does not count them. The `conversions` table then records the first time each account signs up, starts checkout, pays and sends to a Kindle.
 
-In the EEA, the UK and Switzerland the browser keeps the ID only after the visitor accepts the ad notice. Without that, a key still counts for the campaign when it is made on the same page view.
+In the EEA, the UK and Switzerland the browser keeps the ID only after the visitor accepts the ad notice. Without that, a waitlist signup still counts for the campaign when it happens on the same page view.
 
 ## X Pixel
 
 Paste the pixel ID into `X_PIXEL_ID` and deploy. Visitors then see a notice, and nothing loads from X until they choose Allow. A Global Privacy Control signal counts as a no.
 
-Create a Lead event and a Purchase event in X Events Manager and paste their IDs as well. Without them, the page falls back to the older `twq('track', ...)` call, which X may not count. The page view needs only the pixel ID. A purchase is reported only after Stripe's webhook confirms a production payment.
+Create a Lead event and a Purchase event in X Events Manager and paste their IDs as well. Without them, the page falls back to the older `twq('track', ...)` call, which X may not count. The page view needs only the pixel ID. The site no longer reports a Lead, because people now sign up inside their assistant. A purchase is reported only after Stripe's webhook confirms a production payment.
 
-The tag runs in a hidden frame at `/x-pixel`. X's script looks for email fields in its page and sends a hash of what it finds. The frame has no fields, so Kindle and waitlist addresses stay private. Do not move the tag into the landing page.
+The tag runs in a hidden frame at `/x-pixel`. X's script looks for email fields in its page and sends a hash of what it finds. The frame has no fields, so waitlist addresses stay private. Do not move the tag into the landing page.
 
 ## Operator commands
 
@@ -104,4 +106,4 @@ Send JSON bodies. Use `Authorization: Bearer <api_key>` on checkout and MCP call
 | GET /mcp                      | Stateless SSE connection, no queued server events                                                                                                                                                                            |
 | POST /mcp                     | JSON-RPC 2.0 request or notification                                                                                                                                                                                         |
 
-Preview keys never send. Preview results include file metadata. Hosted tools accept files through `base64_content` and never read or write local paths. Every key creation starts a separate account, even for the same Kindle address. To revoke a key, set `api_keys.revoked_at` to the current timestamp for its user ID.
+Preview accounts send only test books. Preview results include file metadata. Hosted tools accept files through `base64_content` and never read or write local paths. Every key creation starts a separate account, even for the same Kindle address. To revoke a key, set `api_keys.revoked_at` to the current timestamp for its user ID.

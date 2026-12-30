@@ -2,12 +2,13 @@
 
 Pressline is an MCP server that sends reading to your Kindle. Give your AI agent a link, a draft or a file. Pressline builds an EPUB with a cover and a linked table of contents, then emails it to your Send-to-Kindle address.
 
-You can run it two ways. Both use the same EPUB builder and the same eleven tools.
+You can run it two ways. Both use the same EPUB builder and the same tools for sending. The hosted version adds four tools that walk you through setup.
 
 |                 | Self-hosted                        | Hosted                                                                |
 | --------------- | ---------------------------------- | --------------------------------------------------------------------- |
-| Price           | $0, MIT license                    | $5 a month or $50 a year (billing opens soon, previews only until then)             |
+| Price           | $0, MIT license                    | $5 a month or $50 a year                                              |
 | Runs on         | Your computer, over stdio          | Cloudflare Workers, Streamable HTTP at `https://presslinemcp.com/mcp` |
+| Sign-in         | None                               | A link sent to your email                                             |
 | Email           | Your SMTP, Resend or AgentMail     | Included                                                              |
 | Amazon approval | Approve your own sending address   | Approve `send@presslinemcp.com`                                       |
 | Send log        | `~/.pressline/history.json`        | Cloudflare D1                                                         |
@@ -27,18 +28,27 @@ You can run it two ways. Both use the same EPUB builder and the same eleven tool
 
 ## Tools
 
-| Tool                | What it does                                                          | Main inputs                                                                          |
-| ------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `send_url`          | Fetches a public web page, extracts the article and sends it          | `url`, optional `title`                                                              |
-| `send_article`      | Sends Markdown or HTML                                                | `title`, `content`, optional `format`, `author`, `source`, `source_url`              |
-| `add_feed` / `remove_feed` | Follow or stop following a feed | `url` |
-| `list_feeds` | Show feeds, schedule and last issue | None |
-| `set_digest_schedule` | Choose when your daily newspaper arrives | `enabled`, `timezone`, optional `time` |
-| `send_digest_now` | Build an issue from new feed stories | Optional `dry_run` |
-| `send_digest`       | Binds 1 to 30 items into one edition, in order                        | `title`, `items` (each has a `url` or `content`), optional `subtitle`, `issue_label` |
-| `send_file`         | Sends PDF and EPUB unchanged. Wraps PNG, JPEG or static SVG in a book | `filename` and one of `base64_content` or `file_path`, optional `title`, `notes`     |
-| `list_recent_sends` | Lists sends and previews, newest first                                | optional `limit`, 1 to 100                                                           |
-| `configure`         | Shows or changes settings and returns the Amazon setup steps          | optional `kindle_email`, `provider`, `from_email`, `show_setup_guide`                |
+| Tool                       | What it does                                                          | Main inputs                                                                          |
+| -------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `send_url`                 | Fetches a public web page, extracts the article and sends it          | `url`, optional `title`                                                              |
+| `send_article`             | Sends Markdown or HTML                                                | `title`, `content`, optional `format`, `author`, `source`, `source_url`              |
+| `add_feed` / `remove_feed` | Follow or stop following a feed                                       | `url`                                                                                |
+| `list_feeds`               | Show feeds, schedule and last issue                                   | None                                                                                 |
+| `set_digest_schedule`      | Choose when your daily newspaper arrives                              | `enabled`, `timezone`, optional `time`                                               |
+| `send_digest_now`          | Build an issue from new feed stories                                  | Optional `dry_run`                                                                   |
+| `send_digest`              | Binds 1 to 30 items into one edition, in order                        | `title`, `items` (each has a `url` or `content`), optional `subtitle`, `issue_label` |
+| `send_file`                | Sends PDF and EPUB unchanged. Wraps PNG, JPEG or static SVG in a book | `filename` and one of `base64_content` or `file_path`, optional `title`, `notes`     |
+| `list_recent_sends`        | Lists sends and previews, newest first                                | optional `limit`, 1 to 100                                                           |
+| `configure`                | Shows or changes settings and returns the Amazon setup steps          | optional `kindle_email`, `provider`, `from_email`, `show_setup_guide`                |
+
+Hosted accounts also have these setup tools:
+
+| Tool             | What it does                                           | Main inputs                                                     |
+| ---------------- | ------------------------------------------------------ | --------------------------------------------------------------- |
+| `check_setup`    | Shows what is done and the next step                   | None                                                            |
+| `setup_kindle`   | Saves your Kindle address and records what you confirm | optional `kindle_email`, `confirmed_amazon_approval`, `arrived` |
+| `send_test_book` | Sends a short welcome book to your Kindle              | None                                                            |
+| `start_checkout` | Returns a link to subscribe                            | optional `plan`, `month` or `year`                              |
 
 The five send tools also take `dry_run`. A dry run builds the edition and skips the email. The four self-hosted tools for individual files, articles, links and custom digests accept `save_path`, which writes a copy to disk and never overwrites an existing file.
 
@@ -116,73 +126,58 @@ From a built checkout use `node packages/mcp-stdio/dist/index.js digest --if-due
 
 ## Hosted quickstart
 
-Hosted will cost $5 a month or $50 a year. **Billing is not open yet.** Until it opens, hosted keys build previews and never send email. Join the waitlist at [presslinemcp.com](https://presslinemcp.com/#waitlist), or [run it yourself](#self-hosted-quickstart) to send today.
+Add `https://presslinemcp.com/mcp` to your assistant as a connector, then sign in. There is no key to copy.
 
-1. Open [presslinemcp.com](https://presslinemcp.com).
-2. Enter your Send-to-Kindle address and create an API key. The page shows the key once, so save it.
-3. Copy the snippet for your client. The page fills in your key.
-4. Ask your agent for a `dry_run` to see an edition.
+1. Add the connector, using the steps for your client below.
+2. A sign-in page opens in your browser. Enter your email address.
+3. Open the link from your email in the same browser within 15 minutes, then choose **Allow**.
+4. Start a new chat and say, "Set up Pressline with my Kindle."
 
-When billing opens, three more steps turn on sending:
+### Claude Desktop and claude.ai
 
-1. Create a new key and choose Subscribe for monthly billing. For annual billing, call hosted `configure` with `{"start_checkout":true,"plan":"year"}`. A key made before billing opened stays a preview key.
-2. [Approve the sender address](#amazon-approval), `send@presslinemcp.com`.
-3. Ask your agent to verify your Kindle. Pressline sends a 6 digit code to it, and you read the code back to your agent.
-
-Paid keys only send to a verified `@kindle.com` or `@free.kindle.com` address.
-
-The remote MCP endpoint is `https://presslinemcp.com/mcp`. In the snippets below, replace `YOUR_API_KEY`.
+Choose **Customize**, then **Connectors**. Choose **Add**, then **Add custom connector**. Paste `https://presslinemcp.com/mcp`, choose **Continue**, then **Add**. If you see **Connect**, choose it to sign in.
 
 ### Claude Code
 
 ```sh
-claude mcp add --scope user --transport http pressline https://presslinemcp.com/mcp --header "Authorization: Bearer YOUR_API_KEY"
-```
-
-### Claude Desktop
-
-The config file starts local commands, so [`mcp-remote`](https://www.npmjs.com/package/mcp-remote) connects it to the hosted server.
-
-```json
-{
-  "mcpServers": {
-    "pressline": {
-      "command": "npx",
-      "args": [
-        "-y",
-        "mcp-remote",
-        "https://presslinemcp.com/mcp",
-        "--header",
-        "Authorization:${AUTH_HEADER}"
-      ],
-      "env": { "AUTH_HEADER": "Bearer YOUR_API_KEY" }
-    }
-  }
-}
+claude mcp add --scope user --transport http pressline https://presslinemcp.com/mcp
+claude mcp login pressline
 ```
 
 ### Cursor
 
+Add this to `~/.cursor/mcp.json`, then choose **Connect** next to Pressline in Cursor's settings.
+
 ```json
 {
   "mcpServers": {
-    "pressline": {
-      "url": "https://presslinemcp.com/mcp",
-      "headers": { "Authorization": "Bearer YOUR_API_KEY" }
-    }
+    "pressline": { "url": "https://presslinemcp.com/mcp" }
   }
 }
 ```
 
 ### Codex
 
-```toml
-[mcp_servers.pressline]
-url = "https://presslinemcp.com/mcp"
-http_headers = { Authorization = "Bearer YOUR_API_KEY" }
+```sh
+codex mcp add pressline --url https://presslinemcp.com/mcp
 ```
 
-To keep the key out of the file, replace the `http_headers` line with `bearer_token_env_var = "PRESSLINE_API_KEY"` and export that variable.
+If no sign-in page opens, run `codex mcp login pressline`.
+
+### What happens next
+
+Your assistant calls `check_setup` and guides you through each step:
+
+1. It asks for your Kindle's email address, with a link to the Amazon page that shows it, and saves it with `setup_kindle`.
+2. It asks you to [approve the sender address](#amazon-approval), `send@presslinemcp.com`.
+3. It sends a short book with `send_test_book` and asks if it arrived.
+4. To send your own reading, ask for a link to subscribe. `start_checkout` returns it.
+
+Before you subscribe, you can send three test books and build previews with `dry_run`. Hosted Pressline only sends to `@kindle.com` and `@free.kindle.com` addresses.
+
+### If you already have an API key
+
+Existing keys keep working. Send the key as an `Authorization: Bearer YOUR_API_KEY` header, as your current setup does. A key and an email sign-in are separate accounts, even with the same Kindle address, so a subscription on one does not carry over to the other.
 
 ## Amazon approval
 
@@ -372,8 +367,8 @@ The [Worker guide](apps/worker/README.md) covers who can send, opening real bill
 - `send_url` needs a page that loads without signing in. For a PDF link, download the file and use `send_file`.
 - Pressline rejects private IP addresses and checks every redirect. A DNS name can still resolve to a private address, so restrict outbound network access if you run it for untrusted users.
 - The stdio server can read and write files as you. Connect it only to clients you trust.
-- Hosted keys have daily limits. A preview key builds 30 editions a day from files up to about 5 MB. A paid key builds 200, and sends 10 an hour, 40 a day and 500 in 30 days.
-- The hosted service stores a hash of each API key. The key itself is never stored.
+- Hosted accounts have daily limits. A preview account builds 30 editions a day from files up to about 5 MB and can send three test books in total. A paid account builds 200, and sends 10 an hour, 40 a day and 500 in 30 days.
+- The hosted service stores access tokens and API keys only as hashes.
 
 ## License
 

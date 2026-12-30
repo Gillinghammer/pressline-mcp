@@ -104,7 +104,6 @@ async function route(request: Request, env: Env, ctx: ExecutionContext) {
     case 'GET /':
       return landing({
         origin,
-        sender: sender(env),
         open: selling(env),
         askFirst: asksFirst(request),
         pixel: !!cleanId(env.X_PIXEL_ID),

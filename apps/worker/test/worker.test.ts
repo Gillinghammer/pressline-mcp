@@ -133,7 +133,7 @@ it('opens real billing from configuration alone and refuses sandbox settings', a
   live()
   const page = await (await request('/')).text()
   expect(page).not.toContain('id="waitlist"')
-  expect(page).toContain('<a class="btn solid" href="#step-1">Get your key</a>')
+  expect(page).toContain('<a class="btn solid" href="#install">Set it up</a>\n</div>')
   const key = await issue('live')
   expect(key).toMatch(/^pl_live_/)
   const forms: URLSearchParams[] = []
@@ -612,14 +612,18 @@ it('keeps the public copy plain, gray and true to the prices', async () => {
     for (const claim of ['$5 a month or $50 a year', '17%', 'Substacks', 'every morning'])
       expect(text).toContain(claim)
     expect(text.includes('Billing opens soon')).toBe(billing === 'closed')
-    // Nothing is mailed for a key made today, so the page may not promise a paper yet.
+    // Only test books are mailed until billing opens, so the page may not promise a paper yet.
     expect(text).toContain('Your daily Kindle newspaper')
     expect(text.includes('Daily papers start when sending opens')).toBe(billing === 'closed')
     // Technical words belong in the developers section. Addresses to copy are left out here.
-    const main = text.slice(0, text.indexOf('id="developers"')).replace(/<code.*?<\/code>/gs, '')
+    const main = text
+      .slice(0, text.indexOf('id="developers"'))
+      .replace(/<(code|pre)\b.*?<\/\1>/gs, '')
     const words = main.replace(/<[^>]*>/g, ' ')
     expect(words).toContain('Set it up')
-    expect(words).not.toMatch(/\b(MCP|endpoint|server|remote|EPUB|JSON|self-host\w*|config\w*)\b/i)
+    expect(words).not.toMatch(
+      /\b(MCP|endpoint|server|remote|EPUB|JSON|self-host\w*|config\w*|OAuth|API|key)\b/i,
+    )
   }
   for (const path of ['/', '/privacy', '/terms']) {
     const page = await (await request(path)).text()
@@ -634,32 +638,48 @@ it('keeps the public copy plain, gray and true to the prices', async () => {
   db.close()
 })
 
-it('offers the plans that checkout takes, and only while billing is open', async () => {
-  const { db, request, issue, live } = fixture()
-  const plans = async () => {
+it('makes adding the connector the only setup step', async () => {
+  const { db, request, live } = fixture()
+  for (const billing of ['closed', 'open']) {
+    if (billing === 'open') live()
     const page = await (await request('/')).text()
-    return [...page.matchAll(/name="plan" value="(\w+)" data-price="([^"]+)"/g)].map((m) =>
-      m.slice(1),
+    const start = page.indexOf('id="install"')
+    const install = page.slice(start, page.indexOf('id="newspaper"'))
+    expect(start).toBeGreaterThan(0)
+    // The assistant asks for the Kindle address, and nobody copies a key.
+    expect(install).not.toMatch(/<form|<input|Bearer|YOUR_API_KEY/)
+    expect(page).not.toMatch(/key-form|\/api\/keys|\/api\/checkout'|#step-|YOUR_API_KEY/)
+    expect(install).toContain('Your assistant walks you through the rest.')
+
+    // Each tab opens its own panel, and only the first starts open.
+    const tabs = [
+      ...install.matchAll(/aria-controls="([^"]+)" aria-selected="(\w+)"[^>]*>([^<]+)/g),
+    ]
+    expect(tabs.map(([, , selected, name]) => [name, selected])).toEqual([
+      ['Claude Desktop', 'true'],
+      ['claude.ai', 'false'],
+      ['Claude Code', 'false'],
+      ['Cursor', 'false'],
+      ['Codex', 'false'],
+    ])
+    const panels = [...install.matchAll(/id="([^"]+)" role="tabpanel"[^>]*?( hidden)?>/g)]
+    expect(panels.map(([, id, hidden]) => [id, !hidden])).toEqual(
+      tabs.map(([, id, selected]) => [id, selected === 'true']),
     )
+    const config = /cursor:\/\/[^"]*config=([^"]+)/.exec(install)![1]
+    expect(JSON.parse(atob(decodeURIComponent(config))).url).toMatch(/^https?:\/\/[^/]+\/mcp$/)
+
+    // Links within the page all lead somewhere.
+    for (const [, id] of page.matchAll(/href="#([\w-]+)"/g))
+      if (id !== 'top') expect(page).toContain(`id="${id}"`)
   }
-  expect(await plans()).toEqual([])
-  live()
-  const offered = await plans()
-  expect(offered).toEqual([
-    ['month', '$5 a month'],
-    ['year', '$50 a year'],
-  ])
-  // Checkout charges by the month when no plan arrives, so the page has to send the choice.
-  expect(await (await request('/')).text()).toContain('body: JSON.stringify({ plan })')
-  const prices: (string | null)[] = []
-  vi.stubGlobal('fetch', async (_: string, init: RequestInit) => {
-    prices.push((init.body as URLSearchParams).get('line_items[0][price]'))
-    return Response.json({ url: 'https://checkout.stripe.com/example' })
-  })
-  const key = await issue('live')
-  for (const [plan] of offered)
-    expect((await request('/api/checkout', { plan }, key)).status).toBe(201)
-  expect(prices).toEqual(['price_month', 'price_year'])
+  db.close()
+})
+
+it('describes the email sign-in in the privacy policy and terms', async () => {
+  const { db, request } = fixture()
+  for (const path of ['/privacy', '/terms'])
+    expect(await (await request(path)).text()).toMatch(/sign-in link/)
   db.close()
 })
 
@@ -716,7 +736,7 @@ it('serves the landing page with a nonce policy and loads the X tag only when co
   const withPixel = await configured.text()
   expect(withPixel).toContain('"pixel":true')
   expect(withPixel).toContain('id="consent"')
-  // The tag would hash email fields, so it may never run in the page that has them.
+  // The tag would hash email fields, and the waitlist has one, so it never runs in this page.
   expect(withPixel + configured.headers.get('Content-Security-Policy')).not.toContain('ads-twitter')
   const frame = await request('/x-pixel')
   const tag = await frame.text()
@@ -858,7 +878,6 @@ it('reports the sender and notes addresses that are not Kindles', async () => {
   })
   env.FROM_EMAIL = 'books@example.org'
   expect((await create('reader@kindle.com')).sender).toBe('books@example.org')
-  expect(await (await request('/')).text()).toContain('<code>books@<wbr>example.org</code>')
   db.close()
 })
 

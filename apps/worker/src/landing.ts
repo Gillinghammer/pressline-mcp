@@ -3,12 +3,11 @@ import { shadow } from './dither.js'
 import { clientScript } from './landing-script.js'
 import { css } from './landing-styles.js'
 import { footer, head, header, htmlResponse, repo } from './page.js'
-import { hostedSetup, selfHostedSetup } from './setup.js'
+import { selfHostedSetup } from './setup.js'
 import { specimen } from './specimen.js'
 
 export interface LandingOptions {
   origin: string
-  sender: string
   /** True when people can subscribe with a real card. */
   open: boolean
   /** True where the law asks for consent before we keep a campaign in the browser. */
@@ -74,7 +73,7 @@ ${kindle}
 const how = `<section class="wrap sec" id="how">
 <h2>How it works</h2>
 <ol class="how" role="list">
-<li><span>1</span><div><h3>Set it up once</h3><p>Connect your Kindle to Claude, an AI assistant. The four steps are below.</p></div></li>
+<li><span>1</span><div><h3>Set it up once</h3><p>Connect Pressline to Claude or another AI assistant. <a href="#install">See how</a>.</p></div></li>
 <li><span>2</span><div><h3>Ask Claude</h3><p>Paste a link or some text into a chat. Then say, “Send this to my Kindle.” You can also ask for a <a href="#newspaper">daily newspaper</a>.</p></div></li>
 <li><span>3</span><div><h3>Read it on your Kindle</h3><p>It arrives as a book, with a cover and a list of what is inside.</p></div></li>
 </ol>
@@ -96,142 +95,149 @@ const code = (title: string, what: string, text: string, attributes = '') =>
 /** An address to paste somewhere else, with its copy button. It can wrap after :// or @ and before the path. */
 const paste = (what: string, text: string) =>
   `<div class="paste"><code>${escape(text).replace(/:\/\/|@|(?=\/\w+$)/g, '$&<wbr>')}</code>${copy(what)}</div>`
-/** The same, for text that holds the visitor's key. The script fills it in when there is one. */
-const pasteKey = (what: string, prefix = '') =>
-  `<div class="paste"><span class="wait">Your key shows here after step 1.</span><code data-prefix="${prefix}" hidden></code>${copy(what, ' hidden')}</div>`
 
-const amazon =
-  '<a href="https://www.amazon.com/hz/mycd/myx" target="_blank" rel="noopener">Manage Your Content and Devices</a>'
+const link = (url: string, text: string) =>
+  `<a href="${url}" target="_blank" rel="noopener">${text}</a>`
 
-// The values are the plans that /api/checkout takes. The script puts the chosen price on the button.
-const subscribe = `<div id="issued-checkout" hidden>
-<fieldset>
-<legend>To turn on sending, choose how to pay</legend>
-<div class="plans">
-<label><input type="radio" name="plan" value="month" data-price="$5 a month" checked><span><b>Monthly</b> $5 a month.</span></label>
-<label><input type="radio" name="plan" value="year" data-price="$50 a year"><span><b>Yearly</b> $50 a year.<br> You save about 17%.</span></label>
-</div>
-</fieldset>
-<button type="button" class="btn solid" id="subscribe">Subscribe for $5 a month</button>
-<p class="said" id="checkout-status" role="status"></p>
-<p>You can cancel at any time.</p>
-</div>`
+const signIn = [
+  'Your web browser opens a sign-in page. Type your email address.',
+  'Open the link we email you in that same browser, then choose <b>Allow</b>.',
+]
+const claudeSteps = (first: string, address: string) => [
+  first,
+  'Choose <b>Add</b>, then <b>Add custom connector</b>.',
+  `Paste this web address, then choose <b>Continue</b>.
+${paste('the web address', address)}`,
+  'Choose <b>Add</b>. If you then see <b>Connect</b>, choose that too.',
+  ...signIn,
+]
+const claudeHelp = `<details>
+<summary>If your screen looks different</summary>
+<ul>
+<li>If you do not see <b>Customize</b>, open <b>Settings</b> and choose <b>Connectors</b>.</li>
+<li>If Claude asks for a name, type Pressline. If it asks how to sign in, keep the choice it made for you.</li>
+<li>If you use Claude through work, the person who manages it may need to add Pressline.</li>
+<li>A free Claude account can have one custom connector at a time.</li>
+</ul>
+</details>`
 
-const step = (
-  n: number,
-  title: string,
-  intro: string,
-  body: string,
-) => `<div class="step" id="step-${n}">
-<div>
-<h3><span class="n">${n}</span>${title}</h3>
-${intro}
-</div>
-<div>
-${body}
-</div>
-</div>`
+/** Opens Cursor with Pressline filled in. */
+const cursorLink = (address: string) =>
+  'cursor://anysphere.cursor-deeplink/mcp/install?name=pressline&amp;config=' +
+  encodeURIComponent(btoa(JSON.stringify({ url: address })))
 
-const getKey = (open: boolean) => `<div id="new-key">
-<form id="key-form">
-<label for="kindle-email">Your Kindle’s email address</label>
-<input id="kindle-email" name="kindle_email" type="email" autocomplete="off" placeholder="yourname@kindle.com" required aria-describedby="key-status find-address">
-<p id="find-address">Amazon gives each Kindle an email address that ends in @kindle.com. To find yours, open ${amazon} on Amazon. Choose <b>Preferences</b>, then scroll down to <b>Personal Document Settings</b>.</p>
-${
-  open
-    ? '<div class="check"><input type="checkbox" id="preview" name="preview"><label for="preview">I only want to try it. This key will never send anything.</label></div>'
-    : ''
-}
-<button class="btn solid">Get my key</button>
-<p class="said" id="key-status" role="status"></p>
-<p class="fine">By getting a key you accept the <a href="/terms">terms</a> and <a href="/privacy">privacy policy</a>.</p>
-</form>
-</div>
-<div class="issued" id="issued" hidden>
-<h4 id="issued-title" tabindex="-1">Your key is ready</h4>
-<p>Copy it and keep it somewhere safe. We show it only once.<span id="issued-preview"> This key is for trying Pressline. It never sends anything.</span></p>
-<div class="code">
-<div class="where"><span>Your Pressline key</span>${copy('your key')}</div>
-<pre id="api-key"></pre>
-</div>
-<p class="said error" id="issued-note"></p>
-${open ? subscribe : ''}
-<button type="button" class="plain again" id="another-key">Get another key</button>
-</div>`
+/** One way to install for each app. Every one of them signs in with an emailed link. */
+const apps = (address: string) => [
+  {
+    id: 'claude-desktop',
+    name: 'Claude Desktop',
+    intro: `This is the Claude app for your computer. If you do not have it, ${link('https://claude.com/download', 'download Claude Desktop')} first. A free account works.`,
+    steps: claudeSteps(
+      'Open Claude Desktop. On the left, choose <b>Customize</b>, then <b>Connectors</b>.',
+      address,
+    ),
+    help: claudeHelp,
+  },
+  {
+    id: 'claude-web',
+    name: 'claude.ai',
+    intro: 'This is Claude in your web browser. A free account works.',
+    steps: claudeSteps(
+      `Open ${link('https://claude.ai/customize/connectors', 'Connectors in Claude')} and sign in to Claude.`,
+      address,
+    ),
+    help: claudeHelp,
+  },
+  {
+    id: 'claude-code',
+    name: 'Claude Code',
+    intro: 'This is Claude for people who write code.',
+    steps: [
+      `Run these two commands.
+${code('Terminal', 'the commands for Claude Code', `claude mcp add --scope user --transport http pressline ${address}\nclaude mcp login pressline`)}`,
+      ...signIn,
+    ],
+  },
+  {
+    id: 'cursor',
+    name: 'Cursor',
+    intro: 'This is a code editor with an AI assistant.',
+    steps: [
+      `Choose this button, then approve Pressline when Cursor opens.
+<a class="btn" href="${cursorLink(address)}">Add to Cursor</a>`,
+      'Choose <b>Connect</b> next to Pressline.',
+      ...signIn,
+    ],
+  },
+  {
+    id: 'codex',
+    name: 'Codex',
+    intro: 'This is OpenAI’s assistant for people who write code.',
+    steps: [
+      `Run this command.
+${code('Terminal', 'the command for Codex', `codex mcp add pressline --url ${address}`)}`,
+      ...signIn,
+    ],
+    help: '<p class="fine">If no sign-in page opens, run <code>codex mcp login pressline</code>.</p>',
+  },
+]
 
 const cover =
   'The front page of a newspaper called Morning Reading, No. 1, Wednesday, December 30, 2026. The top story is Winter Break: December 22nd to January 4th, from Stratechery by Ben Thompson. Below it are Debunking the cats vs. snakes response time myth and Open Thread 466. It holds 20 articles.'
 
-const setUp = ({ origin, sender, open }: LandingOptions) => `<section class="wrap sec" id="install">
+const setUp = ({ origin, open }: LandingOptions) => {
+  const choices = apps(origin + '/mcp')
+  return `<section class="wrap sec" id="install">
 <div class="head">
 <h2>Set it up</h2>
-<p>You need a Kindle, an Amazon account and Claude Desktop, the Claude app for your computer.</p>
+<p>Add Pressline to the AI assistant you use. It is called a connector, which is an add-on that lets your assistant work with Pressline.</p>
 </div>
-<div class="panel steps">
+<div class="panel">
 ${
   open
     ? ''
-    : '<p class="soon"><b>Sending is not open yet.</b> You can do these steps now to try it out. Claude will make your book, but nothing will reach your Kindle. <a href="#waitlist">Join the waitlist</a> and we will email you when sending opens.</p>'
+    : '<p class="soon"><b>Sending is not open yet.</b> You can connect now and get a test book on your Kindle. <a href="#waitlist">Join the waitlist</a> and we will email you when you can send your own articles.</p>'
 }
-${step(
-  1,
-  'Sign up and get your key',
-  `<p>Your Pressline key is a password-like code we give you. It tells us which Kindle is yours.</p>
-${open ? '' : '<p>A key you get today is for trying it out. You will need a new one when sending opens.</p>'}`,
-  getKey(open),
-)}
-${step(
-  2,
-  'Approve us on Amazon',
-  `<p>Amazon only delivers to your Kindle from addresses you approve, so add ours to your list.${open ? '' : ' You can leave this step until sending opens.'}</p>`,
-  `<ol class="clicks">
-<li>Open ${amazon} on Amazon and sign in.</li>
-<li>Choose <b>Preferences</b>, then scroll down to <b>Personal Document Settings</b>.</li>
-<li>Find <b>Approved Personal Document E-mail List</b>. Choose the link to add a new address.</li>
-<li>Paste this address, then choose <b>Add Address</b>.
-${paste('our email address', sender)}</li>
-</ol>`,
-)}
-${step(
-  3,
-  'Connect Claude',
-  `<p>Do this in Claude Desktop, the easiest app to connect. If you do not have it, <a href="https://claude.com/download" target="_blank" rel="noopener">download Claude Desktop</a> first. A free account works.</p>`,
-  `<ol class="clicks">
-<li>On the left, choose <b>Customize</b>, then <b>Connectors</b>.</li>
-<li>Choose <b>Add</b>, then <b>Add custom connector</b>.</li>
-<li>Paste this web address, then choose <b>Continue</b>. If Claude asks for a name, type Pressline.
-${paste('the web address', origin + '/mcp')}</li>
-<li>Under <b>Sign-in method</b>, choose <b>API key</b>. That is Claude’s name for your Pressline key. Paste your key there.
-${pasteKey('your key for Claude')}</li>
-<li>Under <b>Send as</b>, choose <b>Authorization: Bearer</b>. Then choose <b>Add</b>.</li>
+<div class="strip" role="tablist" aria-label="Your AI assistant">
+${choices
+  .map(
+    ({ id, name }, i) =>
+      `<button type="button" role="tab" id="tab-${id}" aria-controls="with-${id}" aria-selected="${!i}" tabindex="${i ? -1 : 0}">${name}</button>`,
+  )
+  .join('\n')}
+</div>
+${choices
+  .map(
+    ({ id, name, intro, steps, help = '' }, i) =>
+      `<div class="step split" id="with-${id}" role="tabpanel" aria-labelledby="tab-${id}"${i ? ' hidden' : ''}>
+<div>
+<h3>Add it to ${name}</h3>
+<p>${intro}</p>
+</div>
+<div>
+<ol class="clicks">
+${steps.map((text) => `<li>${text}</li>`).join('\n')}
 </ol>
-<details>
-<summary>If your screen looks different</summary>
-<ul>
-<li>If the list on the left says <b>Plugins</b>, choose that.</li>
-<li>If you do not see <b>API key</b>, choose <b>No sign-in</b> and open <b>Request headers</b>. Choose <b>authorization</b> and paste this.
-${pasteKey('the header value', 'Bearer ')}</li>
-<li>If you use Claude through work, the person who manages it may need to add Pressline.</li>
-<li>A free Claude account can have one custom connector at a time.</li>
-</ul>
-</details>`,
-)}
-${step(
-  4,
-  'Try it',
-  '<p>Start a new chat in Claude and paste a link to an article. Then type this.</p>',
-  `<p class="ask">Send this article to my Kindle.</p>
-<p>Claude may ask before it uses Pressline. Choose <b>Allow once</b> or <b>Always allow</b>.</p>
-${
-  open
-    ? '<p>The first time, Claude sends a 6 digit code to your Kindle. Type the code into the chat, so we know the Kindle is yours.</p>'
-    : '<p>For now, Claude will tell you that it made a preview. That means your setup works.</p>'
-}`,
-)}
+${help}
+</div>
+</div>`,
+  )
+  .join('\n')}
+<div class="step split next">
+<div>
+<h3>Your assistant walks you through the rest.</h3>
+</div>
+<div>
+<p>Start a new chat and type this.</p>
+<p class="ask">Set up Pressline with my Kindle.</p>
+<p>Your assistant asks for your Kindle’s email address and shows you where to approve ours on Amazon. Then it sends a short test book to check that it works.${open ? ' When you are ready to send your own articles, it gives you a link to subscribe.' : ''}</p>
+</div>
+</div>
 </div>
 </section>`
+}
 
-// Hosted papers go out once an hour, and only for paid keys. A key made while billing is closed never sends.
+// Hosted papers go out once an hour, and only for paid accounts.
 const newspaper = (open: boolean) => `<section class="wrap sec" id="newspaper">
 <div class="paper">
 <div>
@@ -239,7 +245,7 @@ const newspaper = (open: boolean) => `<section class="wrap sec" id="newspaper">
 <p class="deck">Tell Claude which Substacks and blogs you like, and what time you want to read them. Each morning, a newspaper of the new posts arrives on your Kindle.</p>
 ${
   open
-    ? '<p><b>Your paper is part of the paid plan.</b> Finish the <a href="#install">four steps above</a> first.</p>'
+    ? '<p><b>Your paper is part of the paid plan.</b> <a href="#install">Set up Pressline</a> first.</p>'
     : '<p><b>Daily papers start when sending opens, so set yours up then.</b> <a href="#waitlist">Join the waitlist</a> and we will email you.</p>'
 }
 <h3>Tell Claude</h3>
@@ -265,7 +271,7 @@ ${deviceShadow}
 const waitlist = `<div class="step last" id="waitlist">
 <div>
 <h3>Billing opens soon</h3>
-<p>Until then nobody pays, and nothing is sent to a Kindle. Leave your email and we will tell you when it opens. <a href="/privacy">Privacy policy</a></p>
+<p>Until then nobody pays, and only test books are sent. Leave your email and we will tell you when it opens. <a href="/privacy">Privacy policy</a></p>
 </div>
 <form id="waitlist-form">
 <label for="waitlist-email">Your email address</label>
@@ -285,8 +291,8 @@ const pricing = ({ open }: LandingOptions) => `<section class="wrap sec" id="pri
 <h3>We run it for you</h3>
 <p class="price"><span>$5 <small>a month or</small></span> <span>$50 <small>a year</small></span></p>
 <p>Pay by the year and save about 17%. You can cancel at any time.</p>
-<p>Your daily newspaper is included.</p>
-<a class="btn${open ? ' solid' : ''}" href="#step-1">${open ? 'Get your key' : 'Try the setup'}</a>
+<p>Your daily newspaper is included.${open ? ' Your assistant gives you the link to pay.' : ''}</p>
+<a class="btn${open ? ' solid' : ''}" href="#install">Set it up</a>
 </div>
 <div class="step plan">
 <h3>You run it yourself</h3>
@@ -313,21 +319,7 @@ const snippets = (setup: Record<(typeof clients)[number]['id'], string>) =>
       code(file, 'the setup for ' + name, setup[id], ` data-setup="${id}"${i ? ' hidden' : ''}`),
     )
     .join('\n')
-const tab = (id: string, name: string, selected = false) =>
-  `<button type="button" role="tab" id="tab-${id}" data-client="${id}" aria-controls="setup" aria-selected="${selected}" tabindex="${selected ? 0 : -1}">${name}</button>`
-
-const hosted = (origin: string) => `<div class="step split" id="hosted">
-<div>
-<h3><span>Add it to <span id="client-name">${clients[0].name}</span></span></h3>
-<p id="key-hint"><a href="#step-1">Get an API key</a> first. It replaces YOUR_API_KEY here. Treat it like a password.</p>
-<p class="fine" data-only="claude_desktop" hidden>This is the config file route, and it needs Node.js. The <a href="#step-3">steps above</a> do the same without a file.</p>
-</div>
-<div>
-${snippets(hostedSetup(origin + '/mcp', 'YOUR_API_KEY'))}
-</div>
-</div>`
-
-const selfHosted = `<div id="self-hosted" hidden>
+const selfHosted = `<div id="self-hosted">
 <div class="two even">
 <div class="step">
 <h3><span class="n">1</span>Clone and build</h3>
@@ -350,7 +342,7 @@ ${snippets(selfHostedSetup)}
 <div class="step last">
 <div>
 <h3><span class="n">3</span>Set up your email</h3>
-<p>Pressline sends through your own SMTP, Resend or AgentMail account. Approve that address on Amazon, as in <a href="#step-2">step 2 above</a>.</p>
+<p>Pressline sends through your own SMTP, Resend or AgentMail account. Approve that address on Amazon, as the <a href="${repo}#amazon-approval">README shows</a>.</p>
 </div>
 <div><a class="btn" href="${repo}#self-hosted-email">Email settings in the README</a></div>
 </div>
@@ -366,18 +358,12 @@ ${snippets(selfHostedSetup)}
 const developers = ({ origin }: LandingOptions) => `<section class="wrap sec" id="developers">
 <div class="head">
 <h2>For developers</h2>
-<p>Pressline is an MCP server that builds EPUBs. The daily newspaper reads up to ${MAX_FEEDS} feeds: Substack, RSS or Atom. The code is <a href="${repo}">open source on GitHub</a>.</p>
+<p>Pressline is an MCP server that builds EPUBs. The daily newspaper reads up to ${MAX_FEEDS} feeds: Substack, RSS or Atom. The code is <a href="${repo}">open source on GitHub</a>, so you can run it yourself.</p>
 </div>
 <div class="panel">
-<div class="strip" role="tablist" aria-label="Setup for developers">
-${clients.map(({ id, name }, i) => tab(id, name, !i)).join('\n')}
-${tab('self', 'Run it yourself')}
-</div>
-<div id="setup" role="tabpanel" aria-labelledby="tab-${clients[0].id}">
-${hosted(origin)}
 ${selfHosted}
 </div>
-</div>
+<p class="fine after">The hosted server is at <code>${origin}/mcp</code> and signs in with OAuth. If you already have an API key, it still works.</p>
 </section>`
 
 function html(options: LandingOptions, nonce: string) {
