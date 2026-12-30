@@ -147,7 +147,7 @@ export async function extractUrl(url: string, options: ImageOptions = {}): Promi
   // Pages built in the browser can arrive empty. Say so instead of sending a blank book.
   const { body } = parse(article.html, true)
   body.querySelectorAll(unprintable).forEach((node) => node.remove())
-  if (!article.images.length && !body.textContent?.trim())
+  if (!body.querySelector('img') && !body.textContent?.trim())
     throw new Error('No readable text found on that page. Use send_article with the text instead.')
   return article
 }

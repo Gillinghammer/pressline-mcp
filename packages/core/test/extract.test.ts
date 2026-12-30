@@ -118,7 +118,7 @@ test('keeps articles that mention an html tag and refuses pages without text', a
   for (const shell of [
     '<html><head><title>App</title></head><body><div id="root"></div></body></html>',
     '<head><title>App</title></head><body><div id="root"></div></body>',
-    '<html><head><title>App</title></head><body><button>Start</button></body></html>',
+    '<html><head><title>App</title></head><body><button><img src="/go.png">Start</button></body></html>',
   ])
     await expect(extractUrl('https://example.org/app', serve(shell))).rejects.toThrow('No readable')
   const late = `<!doctype html><script src="/s.js"></script><html><head><title>Late</title></head><body>${text}</body></html>`
