@@ -1,6 +1,5 @@
 import {
   deliver,
-  encodeBase64,
   prepareSend,
   toolDefinitions,
   type Attachment,
@@ -53,15 +52,23 @@ export function sender(env: Env) {
   return fromEmail(env)
 }
 
-// Any valid address works, so deliveries can be tested against an ordinary inbox.
+// Any valid address works for previews. Real sends also need to pass canReceive.
 export const kindleEmail = z.email().max(254).toLowerCase()
 
-export function kindleNote(email: string) {
-  return /@(?:free\.)?kindle\.(?:com|cn|co\.jp|de|fr|it|es|co\.uk|com\.br|com\.au|ca|in)$/.test(
-    email,
-  )
-    ? undefined
-    : `${email} is not a Send-to-Kindle address, so editions will go to that inbox and not to a Kindle. To read on your Kindle, use the address ending in @kindle.com from your Amazon document settings.`
+const isKindle = (email: string) => /@(?:free\.)?kindle\.com$/i.test(email)
+
+function canReceive(email: string, env: Env) {
+  const allowed = (env.TEST_RECIPIENT_ALLOWLIST ?? '')
+    .split(',')
+    .map((entry) => entry.trim().toLowerCase())
+  return isKindle(email) || allowed.includes(email.toLowerCase())
+}
+
+export function kindleNote(email: string, env: Env) {
+  if (isKindle(email)) return undefined
+  return canReceive(email, env)
+    ? `${email} is an approved test inbox, so editions will go to that inbox and not to a Kindle. To read on your Kindle, use the address ending in @kindle.com from your Amazon document settings.`
+    : `${email} is not an @kindle.com or @free.kindle.com address, so it only works for dry_run previews. To receive editions, use the address ending in @kindle.com from your Amazon document settings.`
 }
 
 class ToolError extends Error {}
@@ -84,7 +91,7 @@ async function deliverNative(file: Attachment, options: CloudflareOptions) {
       html: '<p>Your Pressline edition is attached.</p>',
       attachments: [
         {
-          content: encodeBase64(bytes),
+          content: bytes,
           filename,
           type: /\.pdf$/i.test(filename) ? 'application/pdf' : 'application/epub+zip',
           disposition: 'attachment',
@@ -156,7 +163,7 @@ async function execute(name: string, args: Record<string, unknown>, env: Env, us
     const recipient = kindle_email ?? user.kindle_email
     return {
       kindle_email: recipient,
-      note: kindleNote(recipient),
+      note: kindleNote(recipient, env),
       mode: user.mode,
       plan: user.plan,
       provider: provider?.provider ?? 'dry_run',
@@ -175,6 +182,11 @@ async function execute(name: string, args: Record<string, unknown>, env: Env, us
     throw new ToolError('Use configure to update your Kindle address first.')
   }
   const dry = user.mode === 'test' || args.dry_run === true
+  if (!dry && !canReceive(user.kindle_email, env)) {
+    throw new ToolError(
+      `Hosted delivery only sends to @kindle.com and @free.kindle.com addresses, and this account is set to ${user.kindle_email}. Use configure to set your Send-to-Kindle address, or set dry_run to true to preview with any address.`,
+    )
+  }
   if (!dry && user.plan !== 'hosted') throw new ToolError('Activate Hosted or set dry_run to true.')
   if (!dry && !provider) throw new ToolError('Mail delivery is not configured.')
   const { file, result } = await prepareAndDeliver(name, args, {

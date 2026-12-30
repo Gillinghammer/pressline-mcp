@@ -106,7 +106,7 @@ Hosted costs $5 a month. Checkout currently runs in Polar Sandbox, which takes t
 4. Follow the Test Checkout link that appears with your key. It carries a reference to your account, which lets the payment activate that key.
 5. [Approve the sender address](#amazon-approval), `send@presslinemcp.com`.
 
-You can use `dry_run` before subscribing. Real sends need an active subscription.
+You can use `dry_run` before subscribing. Real sends need an active subscription and an `@kindle.com` or `@free.kindle.com` address.
 
 The remote MCP endpoint is `https://presslinemcp.com/mcp`. In the snippets below, replace `YOUR_API_KEY`.
 
@@ -317,6 +317,7 @@ npx wrangler d1 create pressline-db
 - `database_id`: the ID the last command printed
 - `routes`: your own domains, or remove the list to use a `workers.dev` address
 - `FROM_EMAIL` and `FROM_NAME`: an address on a domain you have onboarded to [Cloudflare Email Sending](https://developers.cloudflare.com/email-service/)
+- `TEST_RECIPIENT_ALLOWLIST`: your own test inboxes, or an empty string. Other real sends only go to `@kindle.com` and `@free.kindle.com`
 - `POLAR_PRODUCT_ID`: your own product
 
 Then create the tables and deploy.

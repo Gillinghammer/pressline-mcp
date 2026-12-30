@@ -52,7 +52,7 @@ async function createKey(request: Request, env: Env, origin: string) {
       api_key,
       mode,
       kindle_email,
-      note: kindleNote(kindle_email),
+      note: kindleNote(kindle_email, env),
       mcp_url: url,
       sender: sender(env),
       checkout_url,

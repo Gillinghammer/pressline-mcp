@@ -1,4 +1,4 @@
-/** Cloudflare Email Sending binding. Attachment content is base64. */
+/** Cloudflare Email Sending binding. String content is sent as is, so pass binary files as bytes. */
 export interface EmailSender {
   send(message: {
     to: string | string[]
@@ -7,7 +7,7 @@ export interface EmailSender {
     text?: string
     html?: string
     attachments?: Array<{
-      content: string
+      content: string | ArrayBuffer | ArrayBufferView
       filename: string
       type: string
       disposition: 'attachment' | 'inline'
@@ -20,6 +20,7 @@ export interface Env {
   EMAIL?: EmailSender
   FROM_EMAIL?: string
   FROM_NAME?: string
+  TEST_RECIPIENT_ALLOWLIST?: string
   AGENTMAIL_API_KEY?: string
   AGENTMAIL_INBOX_ID?: string
   RESEND_API_KEY?: string

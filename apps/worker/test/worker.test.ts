@@ -275,7 +275,7 @@ it('sends through the Cloudflare binding ahead of the fallback providers', async
     html: expect.any(String),
     attachments: [
       {
-        content: pdf.base64_content,
+        content: new TextEncoder().encode('%PDF-test'),
         filename: 'read.pdf',
         type: 'application/pdf',
         disposition: 'attachment',
@@ -283,7 +283,10 @@ it('sends through the Cloudflare binding ahead of the fallback providers', async
     ],
   })
   await call(key, 'send_article', { title: 'Story', content: 'Hello' })
-  expect(send.mock.lastCall![0].attachments![0].type).toBe('application/epub+zip')
+  const epub = send.mock.lastCall![0].attachments![0]
+  expect(epub.type).toBe('application/epub+zip')
+  expect(epub.content).toBeInstanceOf(Uint8Array)
+  expect([...(epub.content as Uint8Array).subarray(0, 4)]).toEqual([0x50, 0x4b, 3, 4])
   expect(http).not.toHaveBeenCalled()
 
   vi.spyOn(console, 'error').mockImplementationOnce(() => {})
@@ -291,6 +294,42 @@ it('sends through the Cloudflare binding ahead of the fallback providers', async
   const failed = await call(key, 'send_file', pdf)
   expect(failed.content[0].text).toBe('cloudflare delivery failed (E_CONTENT_TOO_LARGE)')
   expect(await call(key, 'list_recent_sends')).toHaveLength(3)
+  db.close()
+})
+
+it('sends real email only to Kindle addresses and allowlisted test inboxes', async () => {
+  const { db, env, issue, call } = fixture()
+  const send = vi.fn<NonNullable<Env['EMAIL']>['send']>(async () => ({ messageId: 'cf-1' }))
+  env.EMAIL = { send }
+  env.TEST_RECIPIENT_ALLOWLIST = 'other@example.org, Tester@AgentMail.to'
+  const key = await issue('live')
+  db.exec("UPDATE users SET plan='hosted'")
+  const pdf = { filename: 'read.pdf', base64_content: btoa('%PDF-test') }
+  for (const kindle_email of ['me@kindle.com', 'me@free.kindle.com', 'tester@agentmail.to']) {
+    await call(key, 'configure', { kindle_email })
+    expect(await call(key, 'send_file', pdf)).toMatchObject({ provider: 'cloudflare' })
+    expect(send.mock.lastCall![0].to).toBe(kindle_email)
+  }
+  send.mockClear()
+  for (const kindle_email of [
+    'someone@gmail.com',
+    'me@notkindle.com',
+    'me@kindle.com.example.org',
+    'me@evil.kindle.com',
+    'agentmail.to@example.org',
+  ]) {
+    expect((await call(key, 'configure', { kindle_email })).note).toContain('dry_run')
+    const blocked = await call(key, 'send_file', pdf)
+    expect(blocked.isError).toBe(true)
+    expect(blocked.content[0].text).toMatch(/@kindle\.com and @free\.kindle\.com.*dry_run/)
+    expect(await call(key, 'send_file', { ...pdf, dry_run: true })).toMatchObject({
+      provider: 'dry_run',
+    })
+  }
+  delete env.TEST_RECIPIENT_ALLOWLIST
+  await call(key, 'configure', { kindle_email: 'tester@agentmail.to' })
+  expect((await call(key, 'send_file', pdf)).isError).toBe(true)
+  expect(send).not.toHaveBeenCalled()
   db.close()
 })
 

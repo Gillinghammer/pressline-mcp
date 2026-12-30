@@ -16,6 +16,8 @@ directory = "public"
 X_PIXEL_ID = ""
 FROM_EMAIL = "send@presslinemcp.com"
 FROM_NAME = "Pressline"
+# Comma-separated non-Kindle addresses that may receive real email. All others must be Kindle addresses.
+TEST_RECIPIENT_ALLOWLIST = "grokbot-colin@agentmail.to"
 # Polar Sandbox product. It must match the product sold by the Checkout Link in src/billing.ts.
 POLAR_PRODUCT_ID = "fd39e099-51a9-4a9b-b9f5-e89e99440aa3"
 
