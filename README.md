@@ -326,7 +326,7 @@ npx wrangler d1 create pressline-db
 - `FROM_EMAIL` and `FROM_NAME`: an address on a domain you have onboarded to [Cloudflare Email Sending](https://developers.cloudflare.com/email-service/)
 - `TEST_RECIPIENT_ALLOWLIST`: your own test inboxes, or an empty string. Only operator keys can send to them
 - `namespace_id` under `[[ratelimits]]`: numbers you do not use in another Worker
-- `POLAR_SANDBOX_PRODUCT_ID` and, when you open billing, `POLAR_LIVE_PRODUCT_ID`: your own products
+- `POLAR_SANDBOX_PRODUCT_ID` and `POLAR_LIVE_PRODUCT_ID`: your own products, or empty strings until you have them
 - The operator name, contact address and policies in `src/legal.ts` and `src/page.ts`
 - `site` in `src/page.ts`: your own address, which link previews point to. `npm run share-card` redraws the image
 

@@ -53,22 +53,32 @@ Without the `EMAIL` binding, the Worker falls back to AgentMail (`AGENTMAIL_API_
 
 Until you do this, the site shows a waitlist and nobody can pay.
 
-1. In Polar production, create a $5 a month product and copy its ID.
+The production product, Checkout Link, webhook and both production secrets are already set for presslinemcp.com. These steps remain:
+
+1. Colin completes Polar approval for the `invisible-crm` organization. In the production dashboard, open **Finance → Account**, finish the checklist and choose **Submit for review**. Then open the Checkout Link in a browser. If it says "Payments are currently unavailable", stop here. The site cannot detect this, so opening billing would send visitors to a checkout that does not work.
+2. In `wrangler.toml`, set `POLAR_ENV = "production"`.
+3. In the root `README.md`, update the hosted section and the price in the table at the top. Both say billing is not open yet.
+4. At the repository root, run `npm run build && npm run deploy -w @pressline/worker`. Then run `curl https://presslinemcp.com/api/health`. It should say `"billing":"live"`. If it says `misconfigured`, a setting is missing or still belongs to the sandbox, and the site keeps the waitlist up until that is fixed.
+
+After you deploy, you can test it with one real purchase. Create a new key, subscribe, and check that `configure` reports `"access":"paid"`. Then revoke the subscription in Polar and refund it.
+
+### Set up Polar for your own copy
+
+Do this before the steps above if you host your own Worker. Use your own domain in both addresses.
+
+1. In Polar production, create a $5 a month product. Put its ID in `POLAR_LIVE_PRODUCT_ID`.
 2. Create a Checkout Link for that product only. Set its success URL to `https://presslinemcp.com/?checkout=success&checkout_id={CHECKOUT_ID}`. Do not add a free trial unless you want trial accounts to send.
-3. Add a webhook to `https://presslinemcp.com/api/webhooks/polar` in Raw format. Select API version `2026-10` and every `subscription.*` event. Copy its `whsec_` secret as it is. Polar shows it only once.
-4. Get your Polar organization approved. In the production dashboard, open **Finance → Account**, finish the checklist and choose **Submit for review**. Then open the Checkout Link in a browser. If it says "Payments are currently unavailable" and the button is disabled, stop here. The site cannot detect this, so opening billing would send visitors to a checkout that does not work.
-5. Set the two production secrets. Leave the `POLAR_SANDBOX_` settings as they are.
+3. Add a webhook to `https://presslinemcp.com/api/webhooks/polar` in Raw format. Select API version `2026-10` and every `subscription.*` event. Copy its `whsec_` secret as it is.
+4. Set the two production secrets. Leave the `POLAR_SANDBOX_` settings as they are.
 
    ```sh
    npx wrangler secret put POLAR_LIVE_CHECKOUT_LINK
    npx wrangler secret put POLAR_LIVE_WEBHOOK_SECRET
    ```
 
-6. In `wrangler.toml`, set `POLAR_ENV = "production"` and `POLAR_LIVE_PRODUCT_ID` to the new ID. Then run `npm run build && npm run deploy -w @pressline/worker` at the repository root.
-7. Run `curl https://presslinemcp.com/api/health`. It should say `"billing":"live"`. If it says `misconfigured`, a setting is missing or still belongs to the sandbox. The site keeps the waitlist up until that is fixed.
-8. Buy one subscription with a real card. Check that `configure` reports `"access":"paid"`. Then revoke the subscription in Polar and refund it.
+### Close signups again
 
-To close signups again, delete the Checkout Link in Polar, because a link someone saved still takes payments. Then set `POLAR_ENV` back to `sandbox` and deploy. Leave the production product and secrets in place. Keys that already paid keep working, and their renewals and cancellations still arrive. An event belongs to the environment whose secret signed it, whatever `POLAR_ENV` says.
+Delete the Checkout Link in Polar, because a link someone saved still takes payments. Then set `POLAR_ENV` back to `sandbox` and deploy. Leave the production product and secrets in place. Keys that already paid keep working, and their renewals and cancellations still arrive. An event belongs to the environment whose secret signed it, whatever `POLAR_ENV` says.
 
 ## Campaign attribution
 

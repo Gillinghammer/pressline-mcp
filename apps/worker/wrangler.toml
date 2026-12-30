@@ -28,7 +28,7 @@ DAILY_SEND_LIMIT = "500"
 # `wrangler secret put`, along with HASH_SECRET and ADMIN_TOKEN.
 POLAR_ENV = "sandbox"
 # The product in Polar production. Never put a sandbox value here.
-POLAR_LIVE_PRODUCT_ID = ""
+POLAR_LIVE_PRODUCT_ID = "f97ae21b-3861-404c-89c4-d291f465f486"
 POLAR_SANDBOX_PRODUCT_ID = "fd39e099-51a9-4a9b-b9f5-e89e99440aa3"
 
 # Deletes expired rate limit counters once a day.
