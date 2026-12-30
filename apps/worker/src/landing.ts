@@ -1,10 +1,8 @@
 import { clientScript } from './landing-script.js'
 import { css } from './landing-styles.js'
+import { footer, head, htmlResponse, repo } from './page.js'
 import { hostedSetup, selfHostedSetup } from './setup.js'
 import { specimen } from './specimen.js'
-
-const pulse = 'https://pulse.gillingh.am'
-const repo = 'https://github.com/Gillinghammer/pressline-mcp'
 
 const tools = [
   ['send_url', 'Fetches a public web page, extracts the article and sends it.'],
@@ -21,7 +19,7 @@ const waitlistForm = `<p>Billing opens soon. Until then, hosted keys build previ
 <input id="waitlist-email" name="email" type="email" autocomplete="email" required aria-describedby="waitlist-status waitlist-fine">
 <button class="button solid">Join the waitlist</button>
 <p class="status" id="waitlist-status" role="status"></p>
-<p class="fine" id="waitlist-fine">We use this address to tell you when hosted sending opens.</p>
+<p class="fine" id="waitlist-fine">We use this address to tell you when hosted sending opens. See the <a href="/privacy">privacy policy</a>.</p>
 </form>`
 
 const subscribe = `<a class="button solid" href="#connect" data-show="hosted">Create a key to subscribe</a>
@@ -65,17 +63,22 @@ const tabs = (kind: string, items: [string, string][], controls: string) =>
     )
     .join('')
 
-// Colin: set X_PIXEL_ID in wrangler.toml [vars] to turn this on. Nothing loads until then.
-function xPixel(id: string | undefined, nonce: string) {
-  if (!id || !/^[a-z0-9]{1,32}$/i.test(id))
-    return `<!-- X PIXEL SLOT
-     Set X_PIXEL_ID in apps/worker/wrangler.toml and redeploy. The X base tag loads here. -->`
-  return `<!-- X PIXEL, configured with X_PIXEL_ID -->
-<script nonce="${nonce}">
-!function(e,t,n,s,u,a){e.twq||(s=e.twq=function(){s.exe?s.exe.apply(s,arguments):s.queue.push(arguments)},s.version='1.1',s.queue=[],u=t.createElement(n),u.async=!0,u.src='https://static.ads-twitter.com/uwt.js',a=t.getElementsByTagName(n)[0],a.parentNode.insertBefore(u,a))}(window,document,'script');
-twq('config','${id}');
-</script>`
+export interface LandingOptions {
+  origin: string
+  sender: string
+  /** True when people can subscribe with a real card. */
+  open: boolean
+  /** True where the law asks for consent before we keep a campaign in the browser. */
+  askFirst: boolean
+  /** True when an X Pixel ID is set. */
+  pixel: boolean
 }
+
+// The page loads nothing from X until the visitor chooses Allow here.
+const consent = `<section class="consent" id="consent" aria-label="Ad measurement" hidden>
+<p><b>Can X measure our ads?</b> If you allow it, X sets cookies and tells us which ads bring people here. Pressline works the same either way. <a href="/privacy">Privacy policy</a></p>
+<div class="choices"><button type="button" class="button" data-consent="no">No thanks</button><button type="button" class="button" data-consent="yes">Allow</button></div>
+</section>`
 
 const chapterTitles: Record<string, string> = { nav: 'Contents', intro: 'Edition note' }
 const chapters = specimen.pages
@@ -91,31 +94,21 @@ const escape = (text: string) =>
 const description =
   'Pressline is an MCP server that turns links and drafts into EPUBs and emails them to your Kindle. Run it yourself for free or use the hosted server for $5 a month.'
 
-function html(
-  origin: string,
-  sender: string,
-  open: boolean,
-  pixelId: string | undefined,
-  nonce: string,
-) {
+function html(options: LandingOptions, nonce: string) {
+  const { origin, sender, open, askFirst, pixel } = options
   const data = JSON.stringify({
     hosted: hostedSetup(origin + '/mcp', 'YOUR_API_KEY'),
     self: selfHostedSetup,
+    askFirst,
+    pixel,
   }).replaceAll('<', '\\u003c')
   return `<!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Pressline: send articles from your AI agent to your Kindle</title>
-<meta name="description" content="${description}">
+${head('Pressline: send articles from your AI agent to your Kindle', description)}
 <meta property="og:title" content="Pressline">
 <meta property="og:description" content="${description}">
 <meta property="og:type" content="website">
-<meta name="theme-color" content="#faf8f4">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23141413'/%3E%3Ctext x='16' y='25' text-anchor='middle' font-family='Georgia,serif' font-weight='bold' font-size='26' fill='%23faf8f4'%3EP%3C/text%3E%3C/svg%3E">
-<link rel="preload" href="/fonts/libre-caslon-condensed-600.woff2" as="font" type="font/woff2" crossorigin>
-<script defer src="${pulse}/p.js"></script>
 <style>${css}
 /* The stylesheet below ships inside every EPUB. */
 .book {
@@ -216,6 +209,7 @@ ${
 }
 <button class="button solid">Create API key</button>
 </form>
+<p class="fine">By creating a key you accept the <a href="/terms">terms</a> and the <a href="/privacy">privacy policy</a>.</p>
 <p class="status" id="key-status" role="status"></p>
 <div class="issued" id="issued" hidden>
 <label id="key-label">Your API key</label>
@@ -280,41 +274,16 @@ npm run build</pre>
 </section>
 </main>
 
-<footer>
-<span>Pressline is MIT licensed. © 2026 Colin Gillingham.</span>
-<span>Kindle is a trademark of Amazon. Pressline is an independent project.</span>
-<a href="${repo}">GitHub</a>
-</footer>
+${footer(pixel ? '<button type="button" id="ad-choices">Ad choices</button>' : '')}
 </div>
+${pixel ? consent : ''}
 <script type="application/json" id="page-data" nonce="${nonce}">${data}</script>
 <script nonce="${nonce}">${clientScript}</script>
-${xPixel(pixelId, nonce)}
 </body>
 </html>`
 }
 
-export function landing(origin: string, sender: string, open: boolean, pixelId?: string) {
+export function landing(options: LandingOptions) {
   const nonce = crypto.randomUUID()
-  const x = pixelId ? ' https://static.ads-twitter.com' : ''
-  const beacons = pixelId ? ' https://t.co https://analytics.twitter.com' : ''
-  const policy = [
-    "default-src 'none'",
-    "base-uri 'none'",
-    "form-action 'self'",
-    "frame-ancestors 'none'",
-    "font-src 'self'",
-    "style-src 'unsafe-inline'",
-    `script-src 'nonce-${nonce}' ${pulse}/p.js${x}`,
-    `img-src data:${beacons}`,
-    `connect-src 'self' ${pulse}${beacons}${x}`,
-  ]
-  return new Response(html(origin, sender, open, pixelId, nonce), {
-    headers: {
-      'Content-Type': 'text/html; charset=utf-8',
-      'Cache-Control': 'no-store',
-      'Content-Security-Policy': policy.join('; '),
-      'Referrer-Policy': 'strict-origin-when-cross-origin',
-      'X-Content-Type-Options': 'nosniff',
-    },
-  })
+  return htmlResponse(html(options, nonce), { nonce, frames: options.pixel })
 }

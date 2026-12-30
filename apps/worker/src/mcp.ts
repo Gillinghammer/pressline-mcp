@@ -6,6 +6,7 @@ import {
   type DeliveryOptions,
 } from '@pressline/core'
 import { z } from 'zod'
+import { note } from './attribution.js'
 import { billingClosed, checkout, selling } from './billing.js'
 import { HttpError, json, type EmailSender, type Env, type User } from './env.js'
 import { accountLimits, bodyLimit, DAY, network, readText, reserveSend, take } from './limits.js'
@@ -93,7 +94,8 @@ async function refusal(env: Env, user: User) {
     return isTestInbox(email, env)
       ? null
       : 'Operator keys only send to inboxes in TEST_RECIPIENT_ALLOWLIST.'
-  if (user.access !== 'paid') return notPaid(env, user)
+  if (user.access !== 'paid')
+    return notPaid(env, user) + ' To build a preview, set dry_run to true.'
   if (!isKindle(email))
     return `Hosted delivery only sends to @kindle.com and @free.kindle.com addresses, and this account is set to ${email}. Use configure to set your Send-to-Kindle address, or set dry_run to true to preview with any address.`
   if (!(await isVerified(env, user.id, email)))
@@ -102,10 +104,10 @@ async function refusal(env: Env, user: User) {
 }
 
 function notPaid(env: Env, user: User) {
-  if (!selling(env)) return billingClosed + ' Set dry_run to true to build a preview.'
+  if (!selling(env)) return billingClosed
   return user.mode === 'live' && user.billing_env === 'production'
-    ? 'Subscribe to turn on sending for this key: call configure with start_checkout set to true for the link. Or set dry_run to true to build a preview.'
-    : 'This key only builds previews. Create a new key at https://presslinemcp.com to subscribe, or set dry_run to true.'
+    ? 'Subscribe to turn on sending for this key: call configure with start_checkout set to true for the link.'
+    : 'This key only builds previews. Create a new key at https://presslinemcp.com to subscribe.'
 }
 
 class ToolError extends Error {}
@@ -222,6 +224,11 @@ async function execute(
       )
     }
     const verified = await isVerified(env, user.id, recipient)
+    let checkoutUrl: string | undefined
+    if (input.start_checkout) {
+      checkoutUrl = (await checkout(env, user, origin)).url
+      await note(env, user.id, 'checkout')
+    }
     const address = sender(env)
     let verification: string | undefined
     if (input.send_verification_code && !verified) {
@@ -240,7 +247,7 @@ async function execute(
     return {
       kindle_email: recipient,
       kindle_verified: verified,
-      checkout_url: input.start_checkout ? (await checkout(env, user, origin)).url : undefined,
+      checkout_url: checkoutUrl,
       verification,
       note: kindleNote(recipient),
       mode: user.mode,
@@ -286,6 +293,7 @@ async function execute(
     kindleEmail: user.kindle_email,
     ...(dry || !provider ? { provider: 'dry_run' as const } : provider),
   })
+  if (!dry) await note(env, user.id, 'first_send')
   // Agents that did not ask for a preview need to know that nothing was sent.
   const result =
     dry && args.dry_run !== true

@@ -32,6 +32,8 @@ export interface Env {
   POLAR_PRODUCT_ID?: string
   POLAR_WEBHOOK_SECRET?: string
   X_PIXEL_ID?: string
+  X_LEAD_EVENT_ID?: string
+  X_PURCHASE_EVENT_ID?: string
   /** Keys the hashes in rate limit counters and verification codes. */
   HASH_SECRET?: string
   /** Bearer token for /api/admin. */

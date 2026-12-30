@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { report, visitId } from './attribution.js'
 import { json, type Env } from './env.js'
 import { insertKey } from './keys.js'
 import { limitBurst, readJson } from './limits.js'
@@ -21,14 +22,21 @@ export async function admin(request: Request, env: Env, route: string) {
   switch (route) {
     // Operator keys send real email, but only to inboxes in TEST_RECIPIENT_ALLOWLIST.
     case 'POST /api/admin/operator-keys': {
-      const { kindle_email } = z
-        .strictObject({ kindle_email: kindleEmail })
+      const { kindle_email, visit_id } = z
+        .strictObject({ kindle_email: kindleEmail, visit_id: visitId })
         .parse(await readJson(request))
       if (!isTestInbox(kindle_email, env))
         return json({ error: 'Address is not in TEST_RECIPIENT_ALLOWLIST' }, 400)
-      const { api_key, id } = await insertKey(env, { kindle_email, mode: 'live', operator: true })
+      const { api_key, id } = await insertKey(env, {
+        kindle_email,
+        mode: 'live',
+        operator: true,
+        visit_id,
+      })
       return json({ api_key, user_id: id, kindle_email }, 201)
     }
+    case 'GET /api/admin/attribution':
+      return report(new URL(request.url), env)
     default:
       return json({ error: 'Not found' }, 404)
   }

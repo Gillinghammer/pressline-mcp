@@ -11,9 +11,12 @@ routes = [
 [assets]
 directory = "public"
 
-# Set your X Pixel ID to load the X tag on the landing page. Leave it empty to load nothing.
 [vars]
+# Paste the X Pixel ID to turn on ad measurement. The tag loads only for visitors who allow it.
+# The two event IDs look like tw-abc12-def34 and come from Events Manager in X Ads.
 X_PIXEL_ID = ""
+X_LEAD_EVENT_ID = ""
+X_PURCHASE_EVENT_ID = ""
 FROM_EMAIL = "send@presslinemcp.com"
 FROM_NAME = "Pressline"
 # Comma-separated non-Kindle addresses that may receive real email. All others must be Kindle addresses.

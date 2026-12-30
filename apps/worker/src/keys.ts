@@ -1,4 +1,5 @@
 import { billingEnv } from './billing.js'
+import { reached } from './attribution.js'
 import type { Env, User } from './env.js'
 
 export async function digest(token: string) {
@@ -8,7 +9,12 @@ export async function digest(token: string) {
 
 export async function insertKey(
   env: Env,
-  options: { kindle_email: string; mode: 'live' | 'test'; operator?: boolean },
+  options: {
+    kindle_email: string
+    mode: 'live' | 'test'
+    operator?: boolean
+    visit_id?: string | null
+  },
 ) {
   // Never grant access to an existing account by claiming its Kindle address.
   const id = crypto.randomUUID()
@@ -17,10 +23,14 @@ export async function insertKey(
   ).join('')
   const api_key = 'pl_' + options.mode + '_' + random
   await env.DB.batch([
-    env.DB.prepare('INSERT INTO users(id,kindle_email) VALUES(?,?)').bind(id, options.kindle_email),
+    env.DB.prepare(
+      `INSERT INTO users(id,kindle_email,visit_id)
+      VALUES(?,?,(SELECT visit_id FROM utm_visits WHERE visit_id=?))`,
+    ).bind(id, options.kindle_email, options.visit_id ?? null),
     env.DB.prepare(
       'INSERT INTO api_keys(key_hash,user_id,mode,billing_env,is_operator) VALUES(?,?,?,?,?)',
     ).bind(await digest(api_key), id, options.mode, billingEnv(env), Number(!!options.operator)),
+    reached(env, id, 'signup'),
   ])
   return { id, api_key }
 }

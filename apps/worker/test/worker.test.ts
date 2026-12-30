@@ -34,9 +34,8 @@ function fixture() {
           run: () => stmt.run(),
         }
       },
-      batch(statements: { run: () => void }[]) {
-        statements.forEach((stmt) => stmt.run())
-      },
+      batch: async (statements: { all: () => { results: unknown[] } }[]) =>
+        statements.map((stmt) => stmt.all()),
     },
   } as unknown as Env
   const request = (path: string, body?: unknown, key = '', headers = {}) =>
@@ -442,6 +441,100 @@ it('negotiates MCP over JSON, tracks visits and previews all document types', as
   db.close()
 })
 
+it('links a campaign visit to the key, checkout, purchase and first send', async () => {
+  const { db, env, request, call, polar, live, operator, lastUser } = fixture()
+  env.EMAIL = { send: mail() }
+  const visit = async (campaign: string, twclid?: string) => {
+    const tags = { utm_source: 'x', utm_campaign: campaign, twclid }
+    return (await (await request('/api/track', tags)).json()).visit_id
+  }
+  const create = async (visit_id?: string) =>
+    (await (await request('/api/keys', { kindle_email: 'reader@kindle.com', visit_id })).json())
+      .api_key
+  const spring = await visit('spring', 'click-1')
+  await visit('spring')
+  await request('/api/waitlist', { email: 'a@example.org', visit_id: spring })
+  // A test payment on a key from the same campaign is not a purchase.
+  await create(spring)
+  const pay = (id: string, product_id: string) => {
+    const checkout_id = '7b0f6f6e-3f5c-4a53-9f0a-1c2d3e4f5a6b'
+    const data = {
+      id,
+      product_id,
+      status: 'active',
+      checkout_id,
+      metadata: { user_id: lastUser() },
+    }
+    return polar(data)
+  }
+  await pay('sandbox-sub', 'hosted')
+  const status = '/api/checkout/status?checkout_id=7b0f6f6e-3f5c-4a53-9f0a-1c2d3e4f5a6b'
+  expect(await (await request(status)).json()).toEqual({ active: true, test: true })
+  expect((await request('/api/checkout/status?checkout_id=x')).status).toBe(400)
+  live()
+  const key = await create(spring)
+  vi.stubGlobal('fetch', async () => Response.json({ id: 'c', url: 'https://polar.sh/c' }))
+  await request('/api/checkout', {}, key)
+  await pay('real-sub', 'real-product')
+  await pay('real-sub', 'real-product')
+  db.prepare(
+    "INSERT INTO recipients(user_id,email,verified_at) VALUES(?,'reader@kindle.com','now')",
+  ).run(lastUser())
+  await call(key, 'send_file', { ...pdf, dry_run: true })
+  expect(db.prepare("SELECT count(*) n FROM conversions WHERE kind='first_send'").get()?.n).toBe(0)
+  await call(key, 'send_file', pdf)
+  await call(key, 'send_file', pdf)
+  await create()
+  await create('00000000-0000-4000-8000-000000000000')
+  await call(await operator(), 'send_file', pdf)
+  await visit('test-run')
+  const read = async (query = '') =>
+    (await (await request('/api/admin/attribution' + query, undefined, 'fixture-admin')).json())
+      .campaigns
+  const none = { visits: 0, x_clicks: 0, waitlist: 0, checkouts: 0, purchases: 0, first_sends: 0 }
+  expect(await read()).toEqual([
+    {
+      utm_campaign: 'spring',
+      visits: 2,
+      x_clicks: 1,
+      waitlist: 1,
+      signups: 2,
+      checkouts: 1,
+      purchases: 1,
+      first_sends: 1,
+    },
+    { utm_campaign: '(no tagged visit)', ...none, signups: 2 },
+  ])
+  expect(await read('?tests=1')).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ utm_campaign: 'spring', purchases: 2 }),
+      expect.objectContaining({ utm_campaign: 'test-run', visits: 1 }),
+      expect.objectContaining({ utm_campaign: '(no tagged visit)', signups: 3, first_sends: 1 }),
+    ]),
+  )
+  expect((await request('/api/admin/attribution')).status).toBe(404)
+  db.close()
+})
+
+it('publishes privacy and terms pages that match the billing state', async () => {
+  const { db, request, live } = fixture()
+  const home = await (await request('/')).text()
+  for (const path of ['/privacy', '/terms']) {
+    expect(home).toContain(`href="${path}"`)
+    const response = await request(path)
+    expect(response.status).toBe(200)
+    const page = await response.text()
+    expect(page).toContain('mailto:hello@presslinemcp.com')
+    expect(page).toContain('Colin Gillingham')
+    expect(page).not.toMatch(/\u2014|undefined|gmail/)
+    expect(response.headers.get('Content-Security-Policy')).not.toContain('ads-twitter')
+  }
+  expect(await (await request('/terms')).text()).toContain('Billing is not open yet')
+  live()
+  expect(await (await request('/terms')).text()).not.toContain('Billing is not open yet')
+  db.close()
+})
+
 it('serves the landing page with a nonce policy and loads the X tag only when configured', async () => {
   const { db, env, request } = fixture()
   const response = await request('/')
@@ -456,15 +549,24 @@ it('serves the landing page with a nonce policy and loads the X tag only when co
     if (tag !== pulse) expect(tag).toContain(nonce)
   expect(page).toContain('Billing opens soon')
   expect(page).not.toMatch(/polar\.sh|4242/)
-  expect(page).toContain('X PIXEL SLOT')
+  expect(page).not.toContain('id="consent"')
   expect(page).not.toContain('\u2014')
-  expect(page + policy).not.toContain('ads-twitter')
+  expect(policy).not.toContain('ads-twitter')
+  expect((await request('/x-pixel')).status).toBe(404)
   env.X_PIXEL_ID = 'abc12'
   const configured = await request('/')
-  expect(await configured.text()).toContain("twq('config','abc12')")
-  expect(configured.headers.get('Content-Security-Policy')).toContain('ads-twitter')
+  const withPixel = await configured.text()
+  expect(withPixel).toContain('"pixel":true')
+  expect(withPixel).toContain('id="consent"')
+  // The tag would hash email fields, so it may never run in the page that has them.
+  expect(withPixel + configured.headers.get('Content-Security-Policy')).not.toContain('ads-twitter')
+  const frame = await request('/x-pixel')
+  const tag = await frame.text()
+  expect(tag).toContain("twq('config','abc12')")
+  expect(tag).not.toMatch(/<input|<form/)
+  expect(frame.headers.get('Content-Security-Policy')).toContain("frame-ancestors 'self'")
   env.X_PIXEL_ID = "');alert(1)//"
-  expect(await (await request('/')).text()).not.toContain('alert(1)')
+  expect((await request('/x-pixel')).status).toBe(404)
   db.close()
 })
 

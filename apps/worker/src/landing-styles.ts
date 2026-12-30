@@ -134,6 +134,25 @@ pre{margin:0;background:var(--ink);color:var(--paper);font:.875rem/1.6 var(--mon
 .sender .copy{background:var(--ink);color:var(--paper)}
 footer{border-top:4px solid;padding:1.25rem 0 3rem;display:flex;flex-wrap:wrap;gap:.5rem 2rem;justify-content:space-between;font-size:.875rem}
 
+.legal-links{display:flex;flex-wrap:wrap;gap:.5rem 1.25rem}
+.legal-links button{font:inherit;color:inherit;background:none;border:0;padding:0;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:.2em;cursor:pointer}
+.legal-links button:hover{text-decoration-thickness:2px}
+.consent{position:fixed;z-index:3;right:1rem;bottom:1rem;left:1rem;max-width:34rem;margin-left:auto;padding:1rem 1.25rem;border:2px solid;background:var(--paper);font-size:.9375rem}
+.choices{display:flex;gap:.75rem;margin-top:.9rem}
+.choices .button{flex:1;padding:.65rem 1rem}
+.masthead.small{display:block;text-align:center}
+.masthead.small .nameplate{font-size:clamp(2.75rem,6vw,4rem);display:inline-block}
+.prose{max-width:44rem;margin:0 auto;padding:2.5rem 0 4rem}
+.prose h1{font-size:clamp(2.75rem,6vw,4.5rem)}
+.prose .deck{margin-top:1rem}
+.prose h2{font-size:clamp(1.75rem,3vw,2.25rem);line-height:1.1;margin-top:2.5rem;padding-top:1rem;border-top:1px solid}
+.prose h2~p,.prose dl,.prose ul{margin-top:1rem}
+.prose ul{padding-left:1.25rem}
+.prose li+li{margin-top:.4rem}
+.prose dl div{padding:.8rem 0;border-top:1px solid var(--rule)}
+.prose dl div:first-child{border-top:0;padding-top:0}
+.prose dd{margin-top:.2rem}
+
 @media (max-width:56rem){
   .lead,.tools,.connect{grid-template-columns:minmax(0,1fr)}
   .lead>div+div::before{display:none}

@@ -13,6 +13,7 @@
     "typecheck": "npm run build -w @pressline/core && npm run typecheck --workspaces",
     "test": "npm run build -w @pressline/core && npm run build -w @pressline/mcp-stdio && vitest run",
     "check:epub": "npm run build -w @pressline/core && node scripts/check-epubs.mjs",
+    "admin": "node scripts/admin.mjs",
     "specimen": "npm run build -w @pressline/core && node scripts/build-specimen.mjs"
   },
   "devDependencies": {

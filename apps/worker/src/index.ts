@@ -1,22 +1,28 @@
 import { z } from 'zod'
 import { admin } from './admin.js'
-import { billingStatus, checkout, selling, webhook } from './billing.js'
+import { note, track, visitId } from './attribution.js'
+import { billingStatus, checkout, checkoutStatus, selling, webhook } from './billing.js'
 import { HttpError, json, type Env } from './env.js'
 import { findUser, insertKey } from './keys.js'
 import { limitBurst, limitDaily, readJson } from './limits.js'
 import { kindleEmail, kindleNote, mcp, sender } from './mcp.js'
 import { landing } from './landing.js'
+import { privacy, terms } from './legal.js'
+import { cleanId, pixelFrame, textPage } from './page.js'
 import { hostedSetup } from './setup.js'
 
-const tracking = z.string().max(256).nullish()
-const visit = z.object({
-  utm_source: tracking,
-  utm_medium: tracking,
-  utm_campaign: tracking,
-  utm_content: tracking,
-  utm_term: tracking,
-  ref: tracking,
-})
+// The EEA, the UK and Switzerland. An unknown country counts too.
+const consentRegions = new Set(
+  (
+    'AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE ' +
+    'IS LI NO GB GG JE IM GI CH AX GF GP MQ YT RE MF'
+  ).split(' '),
+)
+const asksFirst = (request: Request) => {
+  const country = request.cf?.country
+  // Cloudflare uses XX for unknown and T1 for Tor.
+  return !country || country === 'XX' || country === 'T1' || consentRegions.has(String(country))
+}
 
 async function createKey(request: Request, env: Env, origin: string) {
   await limitBurst(request, env, 'keys')
@@ -24,6 +30,7 @@ async function createKey(request: Request, env: Env, origin: string) {
     .strictObject({
       kindle_email: kindleEmail,
       mode: z.enum(['test', 'live']).default('live'),
+      visit_id: visitId,
     })
     .parse(await readJson(request))
   await limitDaily(request, env, 'keys', 10)
@@ -31,7 +38,7 @@ async function createKey(request: Request, env: Env, origin: string) {
   const open = selling(env)
   // Until real billing opens, every public key is a permanent preview key.
   const mode = open ? body.mode : 'test'
-  const { api_key } = await insertKey(env, { kindle_email, mode })
+  const { api_key } = await insertKey(env, { kindle_email, mode, visit_id: body.visit_id })
   const url = origin + '/mcp'
   return json(
     {
@@ -50,11 +57,16 @@ async function createKey(request: Request, env: Env, origin: string) {
 
 async function joinWaitlist(request: Request, env: Env) {
   await limitBurst(request, env, 'waitlist')
-  const { email } = z
-    .strictObject({ email: z.email().max(254).toLowerCase() })
+  const { email, visit_id } = z
+    .strictObject({ email: z.email().max(254).toLowerCase(), visit_id: visitId })
     .parse(await readJson(request))
   await limitDaily(request, env, 'waitlist', 10)
-  await env.DB.prepare('INSERT OR IGNORE INTO waitlist(email) VALUES(?)').bind(email).run()
+  await env.DB.prepare(
+    `INSERT OR IGNORE INTO waitlist(email,visit_id)
+    VALUES(?,(SELECT visit_id FROM utm_visits WHERE visit_id=?))`,
+  )
+    .bind(email, visit_id ?? null)
+    .run()
   // The reply is the same for a new and a known address.
   return json({ ok: true })
 }
@@ -75,7 +87,33 @@ async function route(request: Request, env: Env) {
   if (pathname.startsWith('/api/admin/')) return admin(request, env, route)
   switch (route) {
     case 'GET /':
-      return landing(origin, sender(env), selling(env), env.X_PIXEL_ID)
+      return landing({
+        origin,
+        sender: sender(env),
+        open: selling(env),
+        askFirst: asksFirst(request),
+        pixel: !!cleanId(env.X_PIXEL_ID),
+      })
+    case 'GET /x-pixel': {
+      const pixel = cleanId(env.X_PIXEL_ID)
+      if (!pixel) return json({ error: 'Not found' }, 404)
+      return pixelFrame(pixel, cleanId(env.X_LEAD_EVENT_ID), cleanId(env.X_PURCHASE_EVENT_ID))
+    }
+    case 'GET /privacy':
+      return textPage(
+        'Privacy policy',
+        'What Pressline stores about you, why, and how to have it removed.',
+        privacy(sender(env)),
+      )
+    case 'GET /terms':
+      return textPage(
+        'Terms of service',
+        'The rules for using the hosted Pressline server and website.',
+        terms(selling(env)),
+      )
+    case 'GET /api/checkout/status':
+      await limitBurst(request, env, 'status')
+      return checkoutStatus(env, new URL(request.url).searchParams.get('checkout_id'))
     case 'GET /api/health': {
       // Keys, limits and sends all need the hash secret, so report a deployment without it.
       const ok = !!env.HASH_SECRET
@@ -85,25 +123,8 @@ async function route(request: Request, env: Env) {
       return createKey(request, env, origin)
     case 'POST /api/waitlist':
       return joinWaitlist(request, env)
-    case 'POST /api/track': {
-      await limitBurst(request, env, 'track')
-      const v = visit.parse(await readJson(request))
-      await limitDaily(request, env, 'track', 100)
-      await env.DB.prepare(
-        `INSERT INTO utm_visits(utm_source,utm_medium,utm_campaign,utm_content,utm_term,ref)
-        VALUES(?,?,?,?,?,?)`,
-      )
-        .bind(
-          v.utm_source ?? null,
-          v.utm_medium ?? null,
-          v.utm_campaign ?? null,
-          v.utm_content ?? null,
-          v.utm_term ?? null,
-          v.ref ?? null,
-        )
-        .run()
-      return json({ ok: true })
-    }
+    case 'POST /api/track':
+      return track(request, env)
     case 'POST /api/webhooks/polar':
       return webhook(request, env)
     case 'POST /api/checkout':
@@ -118,9 +139,10 @@ async function route(request: Request, env: Env) {
       const burst = await env.RATE_KEY?.limit({ key: user.id })
       if (burst && !burst.success)
         throw new HttpError(429, 'Too many requests for this key. Try again in a minute.')
-      return pathname === '/mcp'
-        ? mcp(request, user, env)
-        : json(await checkout(env, user, origin), 201)
+      if (pathname === '/mcp') return mcp(request, user, env)
+      const session = await checkout(env, user, origin)
+      await note(env, user.id, 'checkout')
+      return json(session, 201)
     }
     default:
       return json({ error: 'Not found' }, 404)

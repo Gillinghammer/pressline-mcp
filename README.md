@@ -6,7 +6,7 @@ You can run it two ways. Both use the same EPUB builder and the same six tools.
 
 |                 | Self-hosted                        | Hosted                                                                |
 | --------------- | ---------------------------------- | --------------------------------------------------------------------- |
-| Price           | $0, MIT license                    | $5 a month (checkout is in Polar Sandbox for now)                     |
+| Price           | $0, MIT license                    | $5 a month (billing opens soon, previews only until then)             |
 | Runs on         | Your computer, over stdio          | Cloudflare Workers, Streamable HTTP at `https://presslinemcp.com/mcp` |
 | Email           | Your SMTP, Resend or AgentMail     | Included                                                              |
 | Amazon approval | Approve your own sending address   | Approve `send@presslinemcp.com`                                       |
@@ -98,15 +98,20 @@ Open the file in any EPUB reader. When you are ready to send, set up [email](#se
 
 ## Hosted quickstart
 
-Hosted costs $5 a month. Checkout currently runs in Polar Sandbox, which takes test cards and charges nothing.
+Hosted will cost $5 a month. **Billing is not open yet.** Until it opens, hosted keys build previews and never send email. Join the waitlist at [presslinemcp.com](https://presslinemcp.com/#waitlist), or [run it yourself](#self-hosted-quickstart) to send today.
 
 1. Open [presslinemcp.com](https://presslinemcp.com).
 2. Enter your Send-to-Kindle address and create an API key. The page shows the key once, so save it.
 3. Copy the snippet for your client. The page fills in your key.
-4. Follow the Test Checkout link that appears with your key. It carries a reference to your account, which lets the payment activate that key.
-5. [Approve the sender address](#amazon-approval), `send@presslinemcp.com`.
+4. Ask your agent for a `dry_run` to see an edition.
 
-You can use `dry_run` before subscribing. Real sends need an active subscription and an `@kindle.com` or `@free.kindle.com` address.
+When billing opens, three more steps turn on sending:
+
+1. Create a new key and choose Subscribe. A key made before billing opened stays a preview key.
+2. [Approve the sender address](#amazon-approval), `send@presslinemcp.com`.
+3. Ask your agent to verify your Kindle. Pressline sends a 6 digit code to it, and you read the code back to your agent.
+
+Paid keys only send to a verified `@kindle.com` or `@free.kindle.com` address.
 
 The remote MCP endpoint is `https://presslinemcp.com/mcp`. In the snippets below, replace `YOUR_API_KEY`.
 
@@ -280,6 +285,7 @@ scripts              EPUB validation and the landing page specimen
 | `npm test`           | Builds the libraries and runs every test. Mail and billing APIs are mocked                                             |
 | `npm run typecheck`  | Checks types                                                                                                           |
 | `npm run check:epub` | Builds three sample books and validates them. Needs [EPUBCheck](https://www.w3.org/publishing/epubcheck/) on your PATH |
+| `npm run admin`      | Operator commands for the hosted service. See the [Worker guide](apps/worker/README.md#operator-commands)              |
 | `npm run specimen`   | Rebuilds the landing page specimen. Run it after changing EPUB layout or styles                                        |
 
 To run the Worker locally:
@@ -317,21 +323,25 @@ npx wrangler d1 create pressline-db
 - `database_id`: the ID the last command printed
 - `routes`: your own domains, or remove the list to use a `workers.dev` address
 - `FROM_EMAIL` and `FROM_NAME`: an address on a domain you have onboarded to [Cloudflare Email Sending](https://developers.cloudflare.com/email-service/)
-- `TEST_RECIPIENT_ALLOWLIST`: your own test inboxes, or an empty string. Other real sends only go to `@kindle.com` and `@free.kindle.com`
+- `TEST_RECIPIENT_ALLOWLIST`: your own test inboxes, or an empty string. Only operator keys can send to them
+- `namespace_id` under `[[ratelimits]]`: numbers you do not use in another Worker
 - `POLAR_PRODUCT_ID`: your own product
+- The operator name, contact address and policies in `src/legal.ts` and `src/page.ts`
 
-Then create the tables and deploy.
+Then set the two required secrets, create the tables and deploy. Use a long random value for each, such as the output of `openssl rand -hex 32`.
 
 ```sh
+npx wrangler secret put HASH_SECRET
+npx wrangler secret put ADMIN_TOKEN
 npx wrangler d1 migrations apply pressline-db --remote
 npm run deploy
 ```
 
 To send through Resend instead, remove the `[[send_email]]` block and set the `RESEND_API_KEY` and `RESEND_FROM_EMAIL` secrets with `npx wrangler secret put`.
 
-Check it with `curl https://YOUR_WORKER/api/health`.
+Check it with `curl https://YOUR_WORKER/api/health`. It returns `"ok": false` if `HASH_SECRET` is missing.
 
-Billing, the X Pixel, visit tracking and the HTTP API are covered in the [Worker guide](apps/worker/README.md). Read its launch notes before you open a deployment to the public.
+The [Worker guide](apps/worker/README.md) covers who can send, opening real billing, campaign reports, the X Pixel and the HTTP API.
 
 ## Limits and security
 
@@ -342,6 +352,7 @@ Billing, the X Pixel, visit tracking and the HTTP API are covered in the [Worker
 - `send_url` needs a page that loads without signing in. For a PDF link, download the file and use `send_file`.
 - Pressline rejects private IP addresses and checks every redirect. A DNS name can still resolve to a private address, so restrict outbound network access if you run it for untrusted users.
 - The stdio server can read and write files as you. Connect it only to clients you trust.
+- Hosted keys have daily limits. A preview key builds 30 editions a day from files up to about 5 MB. A paid key builds 200, and sends 10 an hour, 40 a day and 500 in 30 days.
 - The hosted service stores a hash of each API key. The key itself is never stored.
 
 ## License

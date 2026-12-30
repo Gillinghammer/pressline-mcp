@@ -1,5 +1,6 @@
 import { Webhook } from 'standardwebhooks'
 import { z } from 'zod'
+import { reached } from './attribution.js'
 import { HttpError, json, type Env, type User } from './env.js'
 import { bodyLimit, readText } from './limits.js'
 
@@ -122,14 +123,25 @@ export async function webhook(request: Request, env: Env) {
   // A cancellation scheduled for period end remains active until revocation.
   const active = type !== 'subscription.revoked' && ['active', 'trialing'].includes(data.status)
   // The environment is fixed when the row is created. A sandbox subscription stays a sandbox one.
-  await env.DB.prepare(
+  const upsert = env.DB.prepare(
     `INSERT INTO subscriptions (id,user_id,active,updated_ms,environment,checkout_id)
     SELECT ?,id,?,?,?,? FROM users WHERE id=?
     ON CONFLICT(id) DO UPDATE SET active=excluded.active, updated_ms=excluded.updated_ms
     WHERE excluded.updated_ms > subscriptions.updated_ms AND excluded.user_id=subscriptions.user_id
     AND excluded.environment=subscriptions.environment`,
-  )
-    .bind(data.id, Number(active), time, environment, data.checkout_id ?? null, userId)
-    .run()
+  ).bind(data.id, Number(active), time, environment, data.checkout_id ?? null, userId)
+  await env.DB.batch(active ? [upsert, reached(env, userId, 'purchase')] : [upsert])
   return json({ received: true })
+}
+
+/** Lets the page shown after checkout wait for the webhook. A checkout ID is a random UUID. */
+export async function checkoutStatus(env: Env, id: string | null) {
+  const { success, data } = z.uuid().safeParse(id)
+  if (!success) return json({ error: 'Invalid request' }, 400)
+  const row = await env.DB.prepare(
+    'SELECT environment FROM subscriptions WHERE checkout_id=? AND active=1',
+  )
+    .bind(data)
+    .first<{ environment: string }>()
+  return json({ active: !!row, test: row?.environment === 'sandbox' })
 }

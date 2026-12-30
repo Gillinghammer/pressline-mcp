@@ -5,22 +5,142 @@ export const clientScript = `
   const $$ = (s, root = document) => [...root.querySelectorAll(s)]
   const data = JSON.parse($('#page-data').textContent)
 
-  /* Campaign attribution. Records only the parameters named here, and only when one is present. */
+  /* Browser storage can be blocked. Everything here still works without it. */
+  const recall = (name) => {
+    try {
+      return JSON.parse(localStorage.getItem(name))
+    } catch {
+      return null
+    }
+  }
+  const keep = (name, value) => {
+    try {
+      localStorage.setItem(name, JSON.stringify(value))
+    } catch {}
+  }
+
+  /* Ad measurement by X. Nothing loads from X until the visitor chooses Allow. */
+  const privacySignal = navigator.globalPrivacyControl === true
+  const notice = $('#consent')
+  let choice = privacySignal ? 'no' : recall('pressline_ads')
+  /* The tag runs in its own frame. In this page it would read the email fields and send X a hash. */
+  const waiting = []
+  let frame = null
+  let ready = false
+  const send = (message) => frame.contentWindow.postMessage(message, location.origin)
+  function loadPixel() {
+    if (frame || !data.pixel) return
+    const click = new URLSearchParams(location.search).get('twclid')
+    frame = document.createElement('iframe')
+    frame.hidden = true
+    frame.title = 'Ad measurement'
+    frame.src = '/x-pixel' + (click ? '?twclid=' + encodeURIComponent(click) : '')
+    frame.onload = () => {
+      ready = true
+      waiting.splice(0).forEach(send)
+    }
+    document.body.append(frame)
+  }
+  function convert(kind, details) {
+    if (!data.pixel || choice === 'no') return
+    const message = { kind, details }
+    if (ready) send(message)
+    else waiting.push(message)
+  }
+
+  /* Campaign attribution. Records only the parameters named here, and only when one is present.
+     The first campaign is kept for 30 days, so a key made later still counts for it. */
   const query = new URLSearchParams(location.search)
   const visit = {}
-  for (const name of ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'ref']) {
+  for (const name of ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'ref', 'twclid']) {
     const value = query.get(name)
-    if (value) visit[name] = value.slice(0, 256)
+    if (value && !(name === 'twclid' && privacySignal)) visit[name] = value.slice(0, 256)
   }
-  if (Object.keys(visit).length) {
-    fetch('/api/track', {
+  const tags = JSON.stringify(visit)
+  let first = recall('pressline_visit')
+  if (first && !(Date.now() - first.at < 30 * 864e5)) first = null
+  const mayRemember = () => !privacySignal && (!data.askFirst || choice === 'yes')
+  const remember = () => {
+    if (first && mayRemember()) keep('pressline_visit', first)
+  }
+  let recorded = Promise.resolve()
+  if (tags !== '{}' && !(first && first.last === tags)) {
+    recorded = fetch('/api/track', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(visit),
+      body: tags,
       keepalive: true,
-    }).catch(() => {})
+    })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((result) => {
+        if (!result) return
+        first = first ? { ...first, last: tags } : { id: result.visit_id, at: Date.now(), last: tags }
+        remember()
+      })
+      .catch(() => {})
   }
-  $('#paid').hidden = query.get('checkout') !== 'success'
+  const visitId = async () => {
+    await Promise.race([recorded, new Promise((done) => setTimeout(done, 2000))])
+    return first ? first.id : undefined
+  }
+
+  if (notice) {
+    if (choice === 'yes') loadPixel()
+    notice.hidden = choice === 'yes' || choice === 'no'
+    $$('[data-consent]').forEach((button) => {
+      button.onclick = () => {
+        const before = choice
+        choice = button.dataset.consent
+        keep('pressline_ads', choice)
+        notice.hidden = true
+        if (choice === 'yes') {
+          loadPixel()
+          remember()
+          return
+        }
+        waiting.length = 0
+        if (data.askFirst)
+          try {
+            localStorage.removeItem('pressline_visit')
+          } catch {}
+        /* The tag cannot be unloaded, so clear its cookies and start the page again. */
+        if (before === 'yes') {
+          for (const name of ['_twpid', '_twclid'])
+            for (const domain of ['', '; domain=' + location.hostname, '; domain=.' + location.hostname])
+              document.cookie = name + '=; max-age=0; path=/' + domain
+          location.reload()
+        }
+      }
+    })
+    $('#ad-choices').onclick = () => {
+      notice.hidden = false
+      $('button', notice).focus()
+    }
+  }
+
+  /* After checkout, wait for Polar to confirm. Only a confirmed real payment counts as a purchase. */
+  const paidNotice = $('#paid')
+  const checkoutId = query.get('checkout_id')
+  paidNotice.hidden = query.get('checkout') !== 'success'
+  async function confirmPurchase(tries) {
+    try {
+      const response = await fetch('/api/checkout/status?checkout_id=' + encodeURIComponent(checkoutId))
+      const result = response.ok ? await response.json() : {}
+      if (result.active) {
+        paidNotice.textContent = result.test
+          ? 'Test payment confirmed. Test payments do not turn on sending.'
+          : 'Payment confirmed. Your key can send now.'
+        const mark = 'pressline_paid_' + checkoutId
+        if (!result.test && !recall(mark)) {
+          if (choice === 'yes') keep(mark, 1)
+          convert('Purchase', { value: '5.00', currency: 'USD', conversion_id: checkoutId })
+        }
+        return
+      }
+    } catch {}
+    if (tries > 1) setTimeout(() => confirmPurchase(tries - 1), 5000)
+  }
+  if (!paidNotice.hidden && checkoutId) confirmPurchase(12)
 
   /* Specimen reader. Long chapters flow into CSS columns, one column per Kindle page. */
   const screen = $('.screen')
@@ -178,7 +298,7 @@ export const clientScript = `
         const response = await fetch('/api/waitlist', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: waitlist.elements.email.value.trim() }),
+          body: JSON.stringify({ email: waitlist.elements.email.value.trim(), visit_id: await visitId() }),
         })
         if (response.status === 400) tell('Enter a valid email address.', true)
         else if (response.status === 429) tell((await response.json()).error, true)
@@ -231,6 +351,7 @@ export const clientScript = `
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           kindle_email: form.elements.kindle_email.value.trim(),
+          visit_id: await visitId(),
           mode: form.elements.preview && form.elements.preview.checked ? 'test' : 'live',
         }),
       })
@@ -245,6 +366,7 @@ export const clientScript = `
       if (!response.ok) throw new Error()
       const key = await response.json()
       apiKey = key.api_key
+      convert('SignUp', { conversion_id: crypto.randomUUID() })
       setups.hosted = key.setup
       chosen.host = 'hosted'
       renderSetup()

@@ -1,44 +1,116 @@
 # Pressline Worker
 
-Run `npm install` and `npm run build` at the repository root, then work in this directory.
+Run `npm install` and `npm run build` at the repository root, then work in this directory. Put `HASH_SECRET=anything` and `ADMIN_TOKEN=anything` in `.dev.vars`.
 
 ```sh
 npx wrangler d1 migrations apply pressline-db --local
 npm run dev
 ```
 
-Open the landing page to create a test key. The key is displayed once. Save it before leaving the page. Run `configure` in your MCP client to see sender approval instructions.
+## Who can send email
+
+| Key      | How it is made                                                                          | Can send to                                                               |
+| -------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Preview  | Every public key while billing is closed, and any key without a production subscription | Nobody. It builds previews                                                |
+| Paid     | A live key created while billing is open, with an active production subscription        | One `@kindle.com` or `@free.kindle.com` address, after a code confirms it |
+| Operator | `npm run admin -- operator-key ADDRESS`                                                 | Addresses in `TEST_RECIPIENT_ALLOWLIST`                                   |
+
+Each key and each subscription stores the Polar environment it was created in. Sending needs both to be `production`, so a sandbox key or a test card payment can never send, even after you open real billing. `users.plan` is an old column that nothing reads.
+
+Limits, which live in `src/limits.ts`:
+
+| Limit                                 | Preview | Paid        | Operator    |
+| ------------------------------------- | ------- | ----------- | ----------- |
+| Editions built per day                | 30      | 200         | 100         |
+| Emails per hour, per day, per 30 days | 0       | 10, 40, 500 | 20, 20, 200 |
+| Request size                          | 7 MB    | 25 MB       | 25 MB       |
+
+- One network can create 10 keys and build 60 previews a day.
+- One Kindle address gets at most 40 editions and 3 verification codes a day, counted across all accounts.
+- The whole service stops at `DAILY_SEND_LIMIT` emails a day. Raise it as you grow.
+- Bursts are limited to 60 requests a minute for each key, and 20 a minute for each network on each public form.
 
 ## Configuration
 
-Local development reads secrets from `.dev.vars` in this directory. For deployment, use `npx wrangler secret put NAME` for each value.
+Set secrets with `npx wrangler secret put NAME`. Everything else is under `[vars]` in `wrangler.toml`.
 
-- Mail goes through the Cloudflare Email Sending binding `EMAIL` in `wrangler.toml`, from `FROM_EMAIL` and `FROM_NAME`. Onboard the sending domain in Cloudflare first. Sending to any recipient needs the Workers Paid plan.
-- Real sends only go to `@kindle.com` and `@free.kindle.com` addresses, plus any listed in `TEST_RECIPIENT_ALLOWLIST` (comma-separated) under `[vars]`. Previews work with any address.
-- Without that binding, the Worker falls back to AgentMail or Resend. Set both `AGENTMAIL_API_KEY` and `AGENTMAIL_INBOX_ID`, or both `RESEND_API_KEY` and `RESEND_FROM_EMAIL`. AgentMail takes precedence. Use the inbox email as the inbox ID so the setup guide shows the right sender.
-- The landing page uses the Polar Sandbox Checkout Link in `src/billing.ts`. Each new key gets a copy of that link with its account ID as `reference_id`. Polar copies the value to the subscription and the webhook uses it to activate the account. A checkout opened without a key has no reference and activates nothing.
-- Configure a sandbox webhook at `https://YOUR_WORKER/api/webhooks/polar` for subscription events. Set `POLAR_WEBHOOK_SECRET` to its signing secret and `POLAR_PRODUCT_ID` to the **$5 USD/month Hosted** product. Both are required for activation. Scheduled cancellations keep access through the paid period.
-- `POST /api/checkout` creates a checkout session through the API instead of the link. It also needs `POLAR_ACCESS_TOKEN`.
-- In Polar, set the Checkout Link's success URL to `https://YOUR_WORKER/?checkout=success` to show the confirmation notice on return.
-- Set `X_PIXEL_ID` under `[vars]` in `wrangler.toml` to load the X tag on the landing page. While it is empty, the page's only third-party requests are to Pulse analytics at `pulse.gillingh.am`. Self-deployers should remove that tag from `src/landing.ts`. Check whether your visitors need a consent prompt before you turn it on.
-- For remote D1, run `npx wrangler d1 create pressline-db`, replace the database ID in `wrangler.toml`, then run `npx wrangler d1 migrations apply pressline-db --remote` and `npm run deploy`.
+| Name                                     | Kind   | Use                                                                       |
+| ---------------------------------------- | ------ | ------------------------------------------------------------------------- |
+| `HASH_SECRET`                            | Secret | Required. Keys the hashes in limit counters and verification codes        |
+| `ADMIN_TOKEN`                            | Secret | Protects `/api/admin`. Without it those routes return 404                 |
+| `POLAR_ENV`                              | Var    | `sandbox` or `production`                                                 |
+| `POLAR_PRODUCT_ID`                       | Var    | The $5 a month product                                                    |
+| `POLAR_WEBHOOK_SECRET`                   | Secret | Signing secret of the Polar webhook                                       |
+| `POLAR_CHECKOUT_LINK`                    | Secret | Checkout Link for the product. Not needed if you set `POLAR_ACCESS_TOKEN` |
+| `POLAR_ACCESS_TOKEN`                     | Secret | Optional. Creates checkout sessions through the API instead of the link   |
+| `X_PIXEL_ID`                             | Var    | Turns on the X Pixel and its consent notice                               |
+| `X_LEAD_EVENT_ID`, `X_PURCHASE_EVENT_ID` | Var    | Event IDs from X Events Manager, such as `tw-abc12-def34`                 |
+| `FROM_EMAIL`, `FROM_NAME`                | Var    | The sender. Onboard the domain to Cloudflare Email Sending first          |
 
-## Before you launch
+Without the `EMAIL` binding, the Worker falls back to AgentMail (`AGENTMAIL_API_KEY`, `AGENTMAIL_INBOX_ID`) or Resend (`RESEND_API_KEY`, `RESEND_FROM_EMAIL`).
 
-**Sandbox checkout can enable real email.** Anyone with a test card can activate a key. Restrict the deployment to trusted testers, use a test inbox and set Cloudflare rate limits before exposing it. The API creates independent accounts without verifying email ownership, so an activated key can email any Kindle address, or any address in `TEST_RECIPIENT_ALLOWLIST`, from your domain. Use production billing and account verification before opening paid signups.
+## Open real billing
+
+Until you do this, the site shows a waitlist and nobody can pay.
+
+1. In Polar production, create a $5 a month product and copy its ID.
+2. Create a Checkout Link for that product only. Set its success URL to `https://presslinemcp.com/?checkout=success&checkout_id={CHECKOUT_ID}`. Do not add a free trial unless you want trial accounts to send.
+3. Add a webhook to `https://presslinemcp.com/api/webhooks/polar` in Raw format. Select every `subscription.*` event. Copy its secret.
+4. Set the two secrets. The second one replaces the sandbox value.
+
+   ```sh
+   npx wrangler secret put POLAR_CHECKOUT_LINK
+   npx wrangler secret put POLAR_WEBHOOK_SECRET
+   ```
+
+5. In `wrangler.toml`, set `POLAR_ENV = "production"` and `POLAR_PRODUCT_ID` to the new ID. Then run `npm run deploy`.
+6. Run `curl https://presslinemcp.com/api/health`. It should say `"billing":"live"`. If it says `misconfigured`, a setting is missing or still belongs to the sandbox. The site keeps the waitlist up until that is fixed.
+7. Buy one subscription with a real card. Check that `configure` reports `"access":"paid"`. Then revoke the subscription in Polar and refund it.
+
+To close signups again, set `POLAR_ENV` back to `sandbox` and deploy. Keys that already paid keep working, but the Worker ignores Polar's updates while it is closed, so a cancellation in that time does not stop a key.
+
+## Campaign attribution
+
+A visit with `utm_source`, `utm_medium`, `utm_campaign`, `utm_content`, `utm_term`, `ref` or `twclid` in the address is stored in `utm_visits`. The browser keeps the ID of its first tagged visit for 30 days and sends it with a waitlist signup or a new key. The `conversions` table then records the first time each account signs up, starts checkout, pays and sends to a Kindle.
+
+In the EEA, the UK and Switzerland the browser keeps the ID only after the visitor accepts the ad notice. Without that, a key still counts for the campaign when it is made on the same page view.
+
+## X Pixel
+
+Paste the pixel ID into `X_PIXEL_ID` and deploy. Visitors then see a notice, and nothing loads from X until they choose Allow. A Global Privacy Control signal counts as a no.
+
+Create a Lead event and a Purchase event in X Events Manager and paste their IDs as well. Without them, the page falls back to the older `twq('track', ...)` call, which X may not count. The page view needs only the pixel ID. A purchase is reported only after Polar's webhook confirms a production payment.
+
+The tag runs in a hidden frame at `/x-pixel`. X's script looks for email fields in its page and sends a hash of what it finds. The frame has no fields, so Kindle and waitlist addresses stay private. Do not move the tag into the landing page.
+
+## Operator commands
+
+Run these at the repository root. They read `PRESSLINE_ADMIN_TOKEN` from the environment or from `~/.config/pressline/admin.env`.
+
+```sh
+npm run admin -- report --days 30
+npm run admin -- report --tests
+npm run admin -- operator-key you@your-test-inbox
+```
+
+`report` shows visits, waitlist signups, keys, checkouts, purchases and first sends for each `utm_campaign`. It leaves out operator keys, sandbox payments and campaigns whose name starts with `test-`. Add `--tests` to include them. `operator-key` saves a sending key to the same file and does not print it.
 
 ## API
 
 Send JSON bodies. Use `Authorization: Bearer <api_key>` on checkout and MCP calls.
 
-| Method and path          | Request                                                                                                                                                                                                                                            |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET /api/health          | Public health probe                                                                                                                                                                                                                                |
-| POST /api/keys           | `{"kindle_email":"reader@kindle.com","mode":"test"}` returns a new key, its checkout link, the sender address to approve and four client configurations. Omitted mode defaults to live. A `note` appears when the address is not a Kindle address. |
-| POST /api/track          | Optional utm_source, utm_medium, utm_campaign, utm_content, utm_term and ref strings                                                                                                                                                               |
-| POST /api/checkout       | Returns a sandbox checkout ID and URL for the current account                                                                                                                                                                                      |
-| POST /api/webhooks/polar | Raw signed Polar event                                                                                                                                                                                                                             |
-| GET /mcp                 | Stateless SSE connection, no queued server events                                                                                                                                                                                                  |
-| POST /mcp                | JSON-RPC 2.0 request or notification                                                                                                                                                                                                               |
+| Method and path               | Request                                                                                                                                                                                                                      |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET /api/health               | Public health probe. `billing` is `test`, `live` or `misconfigured`                                                                                                                                                          |
+| POST /api/keys                | `{"kindle_email":"reader@kindle.com"}` returns a new key, the sender address to approve and four client configurations. `mode` can be `live` or `test`, and is always `test` while billing is closed. `visit_id` is optional |
+| POST /api/waitlist            | `{"email":"you@example.com"}`, with an optional `visit_id`                                                                                                                                                                   |
+| POST /api/track               | Optional `utm_*`, `ref` and `twclid` strings. Returns a `visit_id`                                                                                                                                                           |
+| POST /api/checkout            | Returns a checkout URL for the current key                                                                                                                                                                                   |
+| GET /api/checkout/status      | `?checkout_id=ID` says whether the webhook has confirmed that checkout                                                                                                                                                       |
+| POST /api/webhooks/polar      | Raw signed Polar event                                                                                                                                                                                                       |
+| GET /api/admin/attribution    | `?days=30&tests=0`. Needs `Authorization: Bearer ADMIN_TOKEN`                                                                                                                                                                |
+| POST /api/admin/operator-keys | `{"kindle_email":"ADDRESS"}`. Needs `Authorization: Bearer ADMIN_TOKEN`                                                                                                                                                      |
+| GET /mcp                      | Stateless SSE connection, no queued server events                                                                                                                                                                            |
+| POST /mcp                     | JSON-RPC 2.0 request or notification                                                                                                                                                                                         |
 
-Test keys always run in preview mode. Live keys can preview with `dry_run: true` before subscribing. Preview results include file metadata. Hosted tools accept files through `base64_content` and never read or write local paths. Every key creation starts a separate account, even for the same Kindle address. To revoke a key, set `api_keys.revoked_at` to the current timestamp for its user ID.
+Preview keys never send. Preview results include file metadata. Hosted tools accept files through `base64_content` and never read or write local paths. Every key creation starts a separate account, even for the same Kindle address. To revoke a key, set `api_keys.revoked_at` to the current timestamp for its user ID.
