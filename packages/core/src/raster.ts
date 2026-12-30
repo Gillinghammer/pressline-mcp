@@ -1,6 +1,6 @@
 import { initWasm, Resvg } from '@resvg/resvg-wasm'
 import jpeg from 'jpeg-js'
-import { fonts } from './fonts.js'
+import { fontFiles } from './fonts.js'
 import { encodePng } from './png.js'
 
 // Amazon cannot turn a book that holds an SVG into reflowable text. It delivers the book like a PDF,
@@ -17,10 +17,12 @@ export function useRenderer(module?: WebAssembly.Module) {
 
 function startRenderer() {
   ready ??= (async () => {
-    buffers = fonts()
+    buffers = fontFiles()
     if (compiled) return initWasm(compiled)
-    const { readFile } = await import('node:fs/promises')
-    const { createRequire } = await import('node:module')
+    // Named at run time, so a bundler for a Worker or a browser does not look for them.
+    const node = 'node:'
+    const { readFile } = (await import(node + 'fs/promises')) as typeof import('node:fs/promises')
+    const { createRequire } = (await import(node + 'module')) as typeof import('node:module')
     const path = createRequire(import.meta.url).resolve('@resvg/resvg-wasm/index_bg.wasm')
     return initWasm(await readFile(path))
   })().catch((error) => {
@@ -36,10 +38,10 @@ const open = (svg: string, zoom = 1) =>
     fitTo: { mode: 'zoom', value: zoom },
     font: {
       fontBuffers: buffers,
-      defaultFontFamily: 'Libre Franklin',
-      sansSerifFamily: 'Libre Franklin',
-      monospaceFamily: 'Libre Franklin',
-      serifFamily: 'Libre Caslon Condensed SemiBold',
+      defaultFontFamily: 'Pressline Sans',
+      sansSerifFamily: 'Pressline Sans',
+      monospaceFamily: 'Pressline Sans',
+      serifFamily: 'Pressline Serif',
     },
   })
 
@@ -65,8 +67,11 @@ export async function svgToJpeg(svg: string) {
 export async function svgToPng(svg: string) {
   await startRenderer()
   const drawing = open(svg)
-  const zoom = Math.min(1200 / drawing.width, 1600 / drawing.height)
+  const { width: wide, height: tall } = drawing
   drawing.free()
+  // A thin line still needs one pixel.
+  const zoom = Math.max(Math.min(1200 / wide, 1600 / tall), 1 / Math.min(wide, tall))
+  if (!(wide * tall * zoom * zoom <= 2_000_000)) throw new Error('This drawing has no usable size')
   const { width, height, pixels } = draw(svg, zoom)
   const rows = new Uint8Array((width + 1) * height)
   for (let y = 0, from = 0, to = 0; y < height; y++) {
@@ -77,16 +82,4 @@ export async function svgToPng(svg: string) {
       )
   }
   return encodePng(width, height, 0, rows)
-}
-
-/** The width of a line of text at size 100, in the font that will draw it. */
-export async function textWidth(text: string, font: string) {
-  await startRenderer()
-  const box = new Resvg(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="9000" height="200"><text y="100" font-size="100" ${font}>${text}</text></svg>`,
-    { font: { fontBuffers: buffers } },
-  )
-  const { x = 0, width = 0 } = box.getBBox() ?? {}
-  box.free()
-  return x + width
 }

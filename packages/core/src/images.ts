@@ -58,9 +58,14 @@ function staticSvg(bytes: Uint8Array) {
   const root = new DOMParser().parseFromString(source, 'image/svg+xml').documentElement
   if (root?.localName !== 'svg') return null
   let visible = false
-  function render(el: Element, depth: number): string {
+  let [count, labels, letters, deepest] = [0, 0, 0, 0]
+  function render(el: Element, depth: number, layers = 0): string {
     const tag = el.localName
     if (depth > 64 || (depth && !shapes.has(tag))) return ''
+    count++
+    if (tag === 'text' || tag === 'tspan') labels++
+    // Each see-through group is drawn on a page of its own first.
+    if (el.hasAttribute('opacity')) deepest = Math.max(deepest, ++layers)
     if (!['g', 'title', 'desc', 'svg'].includes(tag)) visible = true
     let result = depth ? '<' + tag : '<svg xmlns="http://www.w3.org/2000/svg"'
     for (const name of el.getAttributeNames()) {
@@ -76,14 +81,20 @@ function staticSvg(bytes: Uint8Array) {
     }
     result += '>'
     for (const child of el.childNodes) {
-      if (child.nodeType === 1) result += render(child as Element, depth + 1)
-      if (child.nodeType === 3 && ['text', 'tspan', 'title', 'desc'].includes(tag))
+      if (child.nodeType === 1) result += render(child as Element, depth + 1, layers)
+      if (child.nodeType === 3 && ['text', 'tspan', 'title', 'desc'].includes(tag)) {
+        letters += child.textContent?.length ?? 0
         result += xml(child.textContent ?? '')
+      }
     }
     return result + '</' + tag + '>'
   }
   const svg = render(root as unknown as Element, 0)
-  return visible ? svg : null
+  // Drawing takes time and memory that the size of the picture does not limit, and a Worker has 128 MB
+  // for everything. These allow far more than a chart or a diagram needs.
+  const simple =
+    count <= 10_000 && labels <= 1000 && letters <= 20_000 && deepest <= 4 && svg.length <= 400_000
+  return visible && simple ? svg : null
 }
 
 export async function processImage(

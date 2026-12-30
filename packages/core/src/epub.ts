@@ -118,17 +118,20 @@ async function build(articles: Article[], options: EpubOptions, design?: ImageAs
         count,
       }
     : {
-        kicker: articles.length === 1 ? contents[0].source : issue,
+        kicker: articles.length === 1 ? (options.issueLabel ?? contents[0].source) : issue,
         title,
         subtitle: options.subtitle || subtitle,
         count,
       }
-  add('images/cover.jpg', await cover(front), 'image/jpeg', 'cover-image')
+  const picture = await cover(front)
+  if (picture) add('images/cover.jpg', picture, 'image/jpeg', 'cover-image')
   const words = [front.kicker, front.number, title, front.subtitle, count].filter(Boolean)
   chapter(
     'cover.xhtml',
     'Cover',
-    `<img class="cover" src="images/cover.jpg" alt="${xml(words.join('. '))}"/>`,
+    picture
+      ? `<img class="cover" src="images/cover.jpg" alt="${xml(words.join('. '))}"/>`
+      : words.map((line) => `<p>${xml(line!)}</p>`).join(''),
   )
   if (!daily)
     chapter(
@@ -180,8 +183,7 @@ ${url ? '<a href="' + xml(url) + '">Read the original publication online</a>' : 
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
 <dc:identifier id="uid">${uid}</dc:identifier><dc:title>${xml(libraryTitle)}</dc:title><dc:language>en</dc:language><dc:creator>${xml(creator)}</dc:creator>
-<meta name="cover" content="cover-image"/>
-<meta property="dcterms:modified">${date.toISOString().slice(0, 19)}Z</meta>
+${picture ? '<meta name="cover" content="cover-image"/>\n' : ''}<meta property="dcterms:modified">${date.toISOString().slice(0, 19)}Z</meta>
 </metadata><manifest>${manifest.join('\n')}</manifest><spine toc="ncx">${spine.join('\n')}</spine></package>`)
   return zipSync(files)
 }

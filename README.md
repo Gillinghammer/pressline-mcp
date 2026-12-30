@@ -321,7 +321,7 @@ npm run dev
 
 Put local secrets in `apps/worker/.dev.vars`. Git ignores that file.
 
-You can also use the EPUB builder on its own. It runs in Node and in Workers.
+You can also use the EPUB builder on its own. It runs in Node and in Workers. In a Worker, import `@resvg/resvg-wasm/index_bg.wasm` and pass it to `useRenderer` first. Without it, books have no cover and SVG pictures are left out.
 
 ```js
 import { markdownToArticle, buildSingleArticleEpub } from '@pressline/core'

@@ -1,9 +1,10 @@
+import { boldWidths, serifWidths, symbolWidths } from './fonts.js'
 import { xml } from './layout.js'
-import { svgToJpeg, textWidth } from './raster.js'
+import { svgToJpeg } from './raster.js'
 
 const [width, height] = [1200, 1600]
-const serif = 'font-family="Libre Caslon Condensed SemiBold" font-weight="600"'
-const sans = 'font-family="Libre Franklin SemiBold" font-weight="600"'
+const serif = 'font-family="Pressline Serif" font-weight="600"'
+const sans = 'font-family="Pressline Sans" font-weight="600"'
 
 export interface CoverText {
   kicker: string
@@ -25,55 +26,55 @@ function random(seed: string) {
   }
 }
 
-/** The text with only letters the fonts have, or nothing if that would drop some. */
-function drawable(text = '') {
-  const known = /[ -~¡-ÿŒœı–—‘’‚“”„•…‹›€™]/
-  // Letters with a stroke have no plain letter inside for Unicode to find.
-  const plain: Record<string, string> = { ł: 'l', Ł: 'L', đ: 'd', Đ: 'D', ħ: 'h', Ħ: 'H' }
-  const kept = Array.from(text.normalize('NFC').replace(/\s+/g, ' ').trim(), (c) =>
-    known.test(c) ? c : (plain[c] ?? c).normalize('NFKD').replace(/\p{M}/gu, ''),
-  ).filter((c) => !/[\p{L}\p{N}]/u.test(c) || Array.from(c).every((part) => known.test(part)))
-  const letters = (value: string) => value.normalize('NFKD').match(/[\p{L}\p{N}]/gu)?.length ?? 0
-  const result = kept.filter((c) => Array.from(c).every((part) => known.test(part))).join('')
-  return letters(result) === letters(text) ? result.trim() : ''
+/** The text as the fonts can draw it, or nothing if they lack a character that carries meaning. */
+function drawable(text: string | undefined, widths: Record<string, number>) {
+  // Page titles come from the web and can be any length. A cover never shows this much.
+  const plain = (text ?? '')
+    .slice(0, 400)
+    .normalize('NFC')
+    .replace(/[\p{Extended_Pictographic}\p{Cf}\p{Cc}\p{Cs}\ufe0f]/gu, (c) =>
+      c in widths || c in symbolWidths || /\s/.test(c) ? c : '',
+    )
+    .replace(/\s+/g, ' ')
+    .trim()
+  return Array.from(plain).every((c) => c in widths || c in symbolWidths) ? plain : ''
 }
 
-/** Breaks text into lines, at the largest size that fits. The last line may be cut short. */
-async function fit(
+/** Breaks text into lines at the largest size that fits. The smallest size may cut the end off. */
+function fit(
   text: string,
-  font: string,
-  { sizes, across, down, most }: { sizes: number[]; across: number; down: number; most: number },
+  widths: Record<string, number>,
+  { sizes, down, most }: { sizes: number[]; down: number; most: number },
 ) {
+  const across = 1060
+  const wide = (value: string) =>
+    Array.from(value).reduce((sum, c) => sum + (widths[c] ?? symbolWidths[c] ?? 100), 0)
+  const smallest = sizes.at(-1)!
   // A web address or a file name can be one very long word.
-  const words = text.split(' ').flatMap((word) => word.match(/.{1,28}/g) ?? [])
-  const widths = await Promise.all(words.map((word) => textWidth(xml(word), font)))
-  const space = 26
+  const words = text.split(' ').flatMap((word) => {
+    const pieces = ['']
+    for (const c of word) {
+      if ((wide(pieces.at(-1)! + c) * smallest) / 100 > across) pieces.push('')
+      pieces[pieces.length - 1] += c
+    }
+    return pieces
+  })
   for (const size of sizes) {
-    const lines: string[] = []
-    let used = Infinity
-    let fits = true
-    for (const [i, word] of words.entries()) {
-      const wide = (widths[i] * size) / 100
-      if (wide > across) fits = false
-      if (used + wide + (space * size) / 100 <= across) {
-        lines[lines.length - 1] += ' ' + word
-        used += wide + (space * size) / 100
-      } else {
-        lines.push(word)
-        used = wide
-      }
+    const lines = ['']
+    for (const word of words) {
+      const longer = (lines.at(-1) + ' ' + word).trim()
+      if (!lines.at(-1) || (wide(longer) * size) / 100 <= across) lines[lines.length - 1] = longer
+      else lines.push(word)
     }
-    if (fits && lines.length <= most && lines.length * size <= down) return { size, lines }
-    if (size === sizes.at(-1)) {
-      const kept = lines.slice(0, Math.min(most, Math.floor(down / size)))
-      let last = kept.pop()!
-      const cut = lines.length > kept.length + 1
-      while (last && ((await textWidth(xml(last + '…'), font)) * size) / 100 > across)
-        last = Array.from(last).slice(0, -1).join('')
-      return { size, lines: [...kept, cut || !fits ? last.replace(/[\s,.;:]+$/, '') + '…' : last] }
-    }
+    const room = Math.min(most, Math.floor(down / size))
+    const fits = lines.every((line) => (wide(line) * size) / 100 <= across)
+    if (fits && lines.length <= room) return { size, lines }
+    if (size !== smallest) continue
+    let last = lines[room - 1]
+    while ((wide(last + '…') * size) / 100 > across) last = Array.from(last).slice(0, -1).join('')
+    return { size, lines: [...lines.slice(0, room - 1), last.replace(/[\s,.;:]+$/, '') + '…'] }
   }
-  return { size: 0, lines: [] }
+  return { size: smallest, lines: [] }
 }
 
 /** A moon or a sun over hills, peaks or trees. */
@@ -131,42 +132,49 @@ function scene(seed: string, top: number) {
   return `<clipPath id="sky"><rect y="${top}" width="${width}" height="${tall}"/></clipPath><g clip-path="url(#sky)">${art}</g>`
 }
 
-export async function coverSvg(text: CoverText) {
-  const [kicker, title, subtitle] = [text.kicker, text.title, text.subtitle].map(drawable)
-  const label = (value: string, x: number, y: number, size: number, more = '') =>
-    `<text x="${x}" y="${y}" font-size="${size}" ${more || sans}>${xml(value)}</text>`
+export function coverSvg(text: CoverText) {
+  const kicker = drawable(text.kicker, boldWidths).toUpperCase()
+  const title = drawable(text.title, serifWidths)
+  const subtitle = drawable(text.subtitle, boldWidths)
+  const label = (value: string, x: number, y: number, size: number, style = sans) =>
+    `<text x="${x}" y="${y}" font-size="${size}" ${style}>${xml(value)}</text>`
   const end = `text-anchor="end" ${sans}`
   let art =
     `<rect width="${width}" height="${height}" fill="#fff"/><rect x="70" y="56" width="1060" height="14"/>` +
     label(text.number ?? '', 1130, 130, 38, end)
-  const line = async (value: string, y: number, size: number, most: number, color: string) => {
-    const { lines } = await fit(value, sans, { sizes: [size], across: 1060, down: 999, most })
-    return lines.map((words, i) => label(words, 70, y + i * 54, size, `${sans} fill="${color}"`))
+  if (kicker) {
+    // Leave room for the issue number beside it.
+    const { lines } = fit(kicker, boldWidths, { sizes: [38], down: 38, most: 1 })
+    const short = Array.from(lines[0])
+    art += label(short.length > 38 ? short.slice(0, 37).join('') + '…' : lines[0], 70, 130, 38)
   }
-  if (kicker)
-    art += (
-      await line(Array.from(kicker.toUpperCase()).slice(0, 38).join(''), 130, 38, 1, '#000')
-    ).join('')
   let bottom = 170
   if (title) {
     const sizes = Array.from({ length: 28 }, (_, i) => 230 - i * 6)
-    const { size, lines } = await fit(title, serif, { sizes, across: 1060, down: 580, most: 7 })
-    art += lines
-      .map((words, i) => label(words, 66, bottom + size * (0.8 + i), size, serif))
-      .join('')
+    const { size, lines } = fit(title, serifWidths, { sizes, down: 580, most: 7 })
+    for (const [i, line] of lines.entries())
+      art += label(line, 66, Math.round(bottom + size * (0.8 + i)), size, serif)
     // Room for the tails of letters such as g.
     bottom += size * (lines.length + 0.08)
   }
   if (subtitle) {
-    const lines = await line(subtitle, Math.round(bottom + 60), 42, 2, '#333')
-    art += lines.join('')
+    const { lines } = fit(subtitle, boldWidths, { sizes: [42], down: 84, most: 2 })
+    for (const [i, line] of lines.entries())
+      art += label(line, 70, Math.round(bottom + 60 + i * 54), 42, `${sans} fill="#333"`)
     bottom += 60 + lines.length * 54
   }
   const top = Math.round(title ? Math.max(560, bottom + 40) : bottom)
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
-${art}${scene([text.kicker, text.number, text.title].join('|'), top)}
+${art}${scene([text.kicker, text.number, text.title].join('|').slice(0, 1000), top)}
 ${label('Pressline', 70, height - 50, 64, `${serif} fill="#fff"`)}${label(text.count, 1130, height - 52, 36, `${end} fill="#fff"`)}
 </svg>`
 }
 
-export const cover = async (text: CoverText) => svgToJpeg(await coverSvg(text))
+/** Nothing if the drawing fails. A book without a cover is better than no book. */
+export async function cover(text: CoverText) {
+  try {
+    return await svgToJpeg(coverSvg(text))
+  } catch (error) {
+    console.error('Could not draw a cover:', error)
+  }
+}

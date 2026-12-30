@@ -3,6 +3,8 @@ import { DOMParser } from '@xmldom/xmldom'
 import { strFromU8, unzipSync } from 'fflate'
 import { prepareSend, deliver, buildDigestEpub, markdownToArticle } from '../src/index.js'
 import { coverSvg } from '../src/cover.js'
+import { serifWidths } from '../src/fonts.js'
+import { processImage } from '../src/images.js'
 
 const first = { title: 'A & B', content: '## First & last\n\n2 < 3 & 4\n\n`a < b`' }
 const second = {
@@ -146,15 +148,45 @@ it('never puts an SVG in a book, and gives every book a JPEG cover', async () =>
 })
 
 it('draws covers for any title, and the same one each time', async () => {
-  const draw = (title: string, subtitle = '') =>
+  const draw = async (title: string, subtitle = '') =>
     coverSvg({ kicker: 'Pressline', title, subtitle, count: '1 article' })
   const words = (svg: string) => [...svg.matchAll(/<text[^>]*>([^<]*)/g)].map(([, text]) => text)
   expect(await draw('Moon')).toBe(await draw('Moon'))
   expect(await draw('Moon')).not.toBe(await draw('Sun'))
-  // The fonts lack these accents, so the plain letters stand in.
-  expect(words(await draw('Dvořák in Łódź')).join(' ')).toContain('Dvorák in Lódz')
+  for (const title of ['Dvořák in Łódź', 'Price ≤ 5', 'Cost −10%', 'Война и мир', 'Σωκράτης'])
+    expect(words(await draw(title)).join(' ')).toContain(title)
+  expect(words(await draw('Launch 🚀 day')).join(' ')).toContain('Launch day')
   // No letter is dropped in silence. A title in another alphabet leaves the picture alone.
   expect(words(await draw('午後の読書 2'))).toEqual(['', 'PRESSLINE', 'Pressline', '1 article'])
   const long = await draw('word '.repeat(90) + 'x'.repeat(200))
   expect(words(long).join(' ')).toContain('…')
+  const huge = performance.now()
+  await draw('a '.repeat(100_000), 'b'.repeat(200_000))
+  expect(performance.now() - huge).toBeLessThan(500)
+  // Every line stays inside the page, whose right margin is at 1130.
+  const svg = await draw('ENVIRONMENTAL_MANAGEMENT_FRAMEWORK_AND_MORE')
+  for (const [, size, text] of svg.matchAll(/<text x="66"[^>]*font-size="(\d+)"[^>]*>([^<]+)/g)) {
+    const wide = Array.from(text).reduce((sum, c) => sum + serifWidths[c], 0)
+    expect((wide * Number(size)) / 100).toBeLessThanOrEqual(1060)
+  }
+})
+
+it('refuses drawings that would use up the memory of a Worker, and keeps thin ones', async () => {
+  const svg = (inside: string, box = '0 0 90 90') =>
+    new TextEncoder().encode(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box}">${inside}</svg>`,
+    )
+  expect(await processImage(svg('<text>a</text>'.repeat(1001)), 'a.svg')).toBeNull()
+  expect(await processImage(svg('<path d="M0 0h9"/>'.repeat(10_001)), 'a.svg')).toBeNull()
+  expect(await processImage(svg(`<text>${'word '.repeat(5000)}</text>`), 'a.svg')).toBeNull()
+  const layers = '<g opacity="0.5">'.repeat(5) + '<path d="M0 0h9"/>' + '</g>'.repeat(5)
+  expect(await processImage(svg(layers), 'a.svg')).toBeNull()
+  const line = '<rect width="4000" height="1"/>'
+  expect(await processImage(svg(line, '0 0 4000 1'), 'a.svg')).not.toBeNull()
+  expect(await processImage(svg(line, '0 0 90000000 1'), 'a.svg')).toBeNull()
+  // Labels in Greek and mathematics stay different from each other.
+  const drawn = await Promise.all(
+    ['α', 'β', '≤', '≥', '→'].map((c) => processImage(svg(`<text y="50">${c}</text>`), 'a.svg')),
+  )
+  expect(new Set(drawn.map((image) => String(image!.bytes))).size).toBe(5)
 })
