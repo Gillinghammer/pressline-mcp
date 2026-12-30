@@ -14,7 +14,8 @@
     "test": "npm run build -w @pressline/core && npm run build -w @pressline/mcp-stdio && vitest run",
     "check:epub": "npm run build -w @pressline/core && node scripts/check-epubs.mjs",
     "admin": "node scripts/admin.mjs",
-    "specimen": "npm run build -w @pressline/core && node scripts/build-specimen.mjs"
+    "specimen": "npm run build -w @pressline/core && node scripts/build-specimen.mjs",
+    "share-card": "sh scripts/share-card/render.sh"
   },
   "devDependencies": {
     "@types/node": "^22",

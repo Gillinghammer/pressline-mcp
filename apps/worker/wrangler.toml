@@ -7,7 +7,7 @@ routes = [
   { pattern = "www.presslinemcp.com", custom_domain = true }
 ]
 
-# Serves the landing page fonts at /fonts.
+# Serves the landing page fonts at /fonts and the share image at /og.png.
 [assets]
 directory = "public"
 

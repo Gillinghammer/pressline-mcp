@@ -4,11 +4,32 @@ export const pulse = 'https://pulse.gillingh.am'
 export const repo = 'https://github.com/Gillinghammer/pressline-mcp'
 export const contact = 'hello@presslinemcp.com'
 
-/** The parts of <head> every page shares. */
-export const head = (title: string, description: string) => `<meta charset="utf-8">
+// Link previews need absolute addresses. They name the public site even on a local server.
+const site = 'https://presslinemcp.com'
+// Drawn by scripts/share-card. X and others cache by address, so rename the file if the art changes.
+const shareImage = site + '/og.png'
+const shareAlt =
+  'Pressline. Tell your agent to send it to your Kindle. Beside it, a Kindle shows the contents page of an edition.'
+
+/** The parts of <head> every page shares. `path` is the page's own address on the site. */
+export const head = (path: string, title: string, description: string) => `<meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${title}</title>
 <meta name="description" content="${description}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Pressline">
+<meta property="og:url" content="${site}${path}">
+<meta property="og:title" content="${title}">
+<meta property="og:description" content="${description}">
+<meta property="og:image" content="${shareImage}">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="${shareAlt}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${title}">
+<meta name="twitter:description" content="${description}">
+<meta name="twitter:image" content="${shareImage}">
+<meta name="twitter:image:alt" content="${shareAlt}">
 <meta name="theme-color" content="#faf8f4">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23141413'/%3E%3Ctext x='16' y='25' text-anchor='middle' font-family='Georgia,serif' font-weight='bold' font-size='26' fill='%23faf8f4'%3EP%3C/text%3E%3C/svg%3E">
 <link rel="preload" href="/fonts/libre-caslon-condensed-600.woff2" as="font" type="font/woff2" crossorigin>
@@ -56,11 +77,11 @@ export function htmlResponse(
 }
 
 /** A plain reading page in the site's design. */
-export function textPage(title: string, description: string, body: string) {
+export function textPage(path: string, title: string, description: string, body: string) {
   return htmlResponse(`<!doctype html>
 <html lang="en">
 <head>
-${head(title + ': Pressline', description)}
+${head(path, title + ': Pressline', description)}
 <style>${css}</style>
 </head>
 <body>

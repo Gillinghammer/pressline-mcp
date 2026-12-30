@@ -585,6 +585,45 @@ it('publishes privacy and terms pages that match the billing state', async () =>
   db.close()
 })
 
+it('gives every public page a link preview with a real image', async () => {
+  const { db, env, request } = fixture()
+  const image = 'https://presslinemcp.com/og.png'
+  const titles = new Set<string>()
+  for (const path of ['/', '/privacy', '/terms']) {
+    const page = await (await request(path)).text()
+    const tags = [...page.matchAll(/<meta (?:name|property)="([^"]+)" content="([^"]*)">/g)]
+    const meta = Object.fromEntries(tags.map(([, name, content]) => [name, content]))
+    // A repeated tag would leave the choice to each reader.
+    expect(Object.keys(meta)).toHaveLength(tags.length)
+    const title = /<title>(.*?)<\/title>/.exec(page)![1]
+    titles.add(title)
+    expect(meta).toMatchObject({
+      'og:type': 'website',
+      'og:site_name': 'Pressline',
+      'og:url': 'https://presslinemcp.com' + path,
+      'og:title': title,
+      'og:description': meta.description,
+      'og:image': image,
+      'og:image:width': '1200',
+      'og:image:height': '630',
+      'twitter:card': 'summary_large_image',
+      'twitter:title': title,
+      'twitter:description': meta.description,
+      'twitter:image': image,
+    })
+    expect(meta.description).toBeTruthy()
+    expect(meta['og:image:alt']).toBeTruthy()
+    expect(meta['twitter:image:alt']).toBe(meta['og:image:alt'])
+  }
+  expect(titles.size).toBe(3)
+  env.X_PIXEL_ID = 'abc12'
+  expect(await (await request('/x-pixel')).text()).not.toMatch(/og:|twitter:/)
+  const png = readFileSync(new URL('../public' + new URL(image).pathname, import.meta.url))
+  expect(png.toString('latin1', 1, 4)).toBe('PNG')
+  expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1200, 630])
+  db.close()
+})
+
 it('serves the landing page with a nonce policy and loads the X tag only when configured', async () => {
   const { db, env, request } = fixture()
   const response = await request('/')
