@@ -1,6 +1,6 @@
 import { prepareSend } from '@pressline/core'
 import type { Env, User } from './env.js'
-import { DAY, hash, reserveGlobal, take } from './limits.js'
+import { DAY, hash, reserve, wholeService } from './limits.js'
 
 const minutes = 60
 const maxAttempts = 5
@@ -16,12 +16,24 @@ export async function isVerified(env: Env, userId: string, email: string) {
 
 /** Builds the short document that carries a new code. Returns a refusal message at a limit. */
 export async function issueCode(env: Env, user: User, email: string) {
-  if (!(await take(env, 'code-user', user.id, 3, DAY)))
-    return 'This key has used its 3 verification emails for today. Try again tomorrow.'
-  // Counted across accounts, so nobody can be sent a stream of codes they did not ask for.
-  if (!(await take(env, 'code-recipient', email, 3, DAY)))
-    return 'This Kindle address has been sent 3 verification emails today. Try again tomorrow.'
-  const refused = await reserveGlobal(env)
+  const refused = await reserve(env, [
+    [
+      'code-user',
+      user.id,
+      3,
+      DAY,
+      'This key has used its 3 verification emails for today. Try again tomorrow.',
+    ],
+    // Counted across accounts, so nobody can be sent a stream of codes they did not ask for.
+    [
+      'code-recipient',
+      email,
+      3,
+      DAY,
+      'This Kindle address has been sent 3 verification emails today. Try again tomorrow.',
+    ],
+    wholeService(env),
+  ])
   if (refused) return refused
   const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, '0')
   await env.DB.prepare(

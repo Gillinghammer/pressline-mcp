@@ -103,12 +103,14 @@ export const clientScript = `
           try {
             localStorage.removeItem('pressline_visit')
           } catch {}
-        /* The tag cannot be unloaded, so clear its cookies and start the page again. */
+        /* Removing the frame unloads the tag. The page stays, because it can hold a new key. */
         if (before === 'yes') {
           for (const name of ['_twpid', '_twclid'])
             for (const domain of ['', '; domain=' + location.hostname, '; domain=.' + location.hostname])
               document.cookie = name + '=; max-age=0; path=/' + domain
-          location.reload()
+          frame.remove()
+          frame = null
+          ready = false
         }
       }
     })
@@ -129,7 +131,7 @@ export const clientScript = `
       if (result.active) {
         paidNotice.textContent = result.test
           ? 'Test payment confirmed. Test payments do not turn on sending.'
-          : 'Payment confirmed. Your key can send now.'
+          : 'Payment confirmed. Ask your agent to verify your Kindle, and then it can send.'
         const mark = 'pressline_paid_' + checkoutId
         if (!result.test && !recall(mark)) {
           if (choice === 'yes') keep(mark, 1)
@@ -321,13 +323,18 @@ export const clientScript = `
     const tab = window.open('', '_blank')
     if (tab) tab.opener = null
     tell('Opening checkout.')
+    const payingKey = apiKey
     try {
       const response = await fetch('/api/checkout', {
         method: 'POST',
-        headers: { Authorization: 'Bearer ' + apiKey },
+        headers: { Authorization: 'Bearer ' + payingKey },
       })
       const result = await response.json()
       if (!response.ok) throw new Error(result.error)
+      if (payingKey !== apiKey) {
+        if (tab) tab.close()
+        return
+      }
       if (tab) {
         tab.location = result.url
         tell('Checkout is open in a new tab. Keep this page until you have saved your key.')
@@ -376,6 +383,8 @@ export const clientScript = `
       if (!response.ok) throw new Error()
       const key = await response.json()
       apiKey = key.api_key
+      /* A checkout link for an earlier key would pay for the wrong account. */
+      $('#checkout-status').textContent = ''
       convert('SignUp', { conversion_id: crypto.randomUUID() })
       setups.hosted = key.setup
       chosen.host = 'hosted'

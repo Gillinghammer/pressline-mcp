@@ -87,10 +87,27 @@ const dailyTotal = (env: Env) => {
   return Number.isFinite(total) ? total : 0
 }
 
+export type Reservation = [
+  name: string,
+  subject: string,
+  limit: number,
+  seconds: number,
+  refusal: string,
+]
+
+/** The last step of every email: the limit for the whole service. */
+export const wholeService = (env: Env): Reservation => [
+  'send-all',
+  'all',
+  dailyTotal(env),
+  DAY,
+  serviceFull,
+]
+
 /** Returns a message when a send must be refused. Run it just before handing over the email. */
-export async function reserveSend(env: Env, userId: string, access: Access, recipient: string) {
+export function reserveSend(env: Env, userId: string, access: Access, recipient: string) {
   const { sendsPerHour, sendsPerDay, sendsPerMonth } = accountLimits[access]
-  const steps: [string, string, number, number, string][] = [
+  return reserve(env, [
     [
       'send-hour',
       userId,
@@ -114,8 +131,12 @@ export async function reserveSend(env: Env, userId: string, access: Access, reci
     ],
     // Counted across accounts, so extra accounts do not buy extra mail to one address.
     ['send-recipient', recipient, perRecipient, DAY, recipientFull],
-    ['send-all', 'all', dailyTotal(env), DAY, serviceFull],
-  ]
+    wholeService(env),
+  ])
+}
+
+/** Takes one unit of every limit, or none. Returns the refusal of the first limit that is full. */
+export async function reserve(env: Env, steps: Reservation[]) {
   const taken: string[] = []
   for (const [name, subject, limit, seconds, message] of steps) {
     const bucket = await take(env, name, subject, limit, seconds)
@@ -128,10 +149,6 @@ export async function reserveSend(env: Env, userId: string, access: Access, reci
     taken.push(bucket)
   }
   return null
-}
-
-export async function reserveGlobal(env: Env) {
-  return (await take(env, 'send-all', 'all', dailyTotal(env), DAY)) ? null : serviceFull
 }
 
 /** Reads a body without trusting Content-Length, and stops at the limit. */

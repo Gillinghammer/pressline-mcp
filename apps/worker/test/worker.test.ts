@@ -65,7 +65,7 @@ function fixture() {
   const polar = (
     data: object,
     type = 'subscription.active',
-    secret = env.POLAR_WEBHOOK_SECRET ?? 'fixture-secret',
+    secret = env.POLAR_LIVE_WEBHOOK_SECRET ?? 'fixture-secret',
   ) => {
     const now = new Date()
     const id = 'event-' + ++events
@@ -78,9 +78,9 @@ function fixture() {
   }
   const live = () => {
     env.POLAR_ENV = 'production'
-    env.POLAR_PRODUCT_ID = 'real-product'
-    env.POLAR_WEBHOOK_SECRET = 'real-secret'
-    env.POLAR_CHECKOUT_LINK = 'https://buy.polar.sh/polar_cl_x'
+    env.POLAR_LIVE_PRODUCT_ID = 'real-product'
+    env.POLAR_LIVE_WEBHOOK_SECRET = 'real-secret'
+    env.POLAR_LIVE_CHECKOUT_LINK = 'https://buy.polar.sh/polar_cl_x'
   }
   const lastUser = () => String(db.prepare('SELECT id FROM users ORDER BY rowid DESC').get()?.id)
   // A subscribed key with a verified Kindle, made the way production makes one.
@@ -208,16 +208,19 @@ it('opens real billing from configuration alone and refuses sandbox settings', a
   live()
   expect(await billing()).toBe('live')
   // Any sandbox value in a production setting keeps billing closed.
-  env.POLAR_PRODUCT_ID = env.POLAR_SANDBOX_PRODUCT_ID
+  env.POLAR_LIVE_PRODUCT_ID = env.POLAR_SANDBOX_PRODUCT_ID
   expect(await billing()).toBe('misconfigured')
   live()
-  env.POLAR_WEBHOOK_SECRET = env.POLAR_SANDBOX_WEBHOOK_SECRET
+  // Settings from before the split are ignored.
+  Object.assign(env, { POLAR_PRODUCT_ID: 'hosted', POLAR_WEBHOOK_SECRET: 'fixture-secret' })
+  expect(await billing()).toBe('live')
+  env.POLAR_LIVE_WEBHOOK_SECRET = env.POLAR_SANDBOX_WEBHOOK_SECRET
   expect(await billing()).toBe('misconfigured')
   live()
-  env.POLAR_CHECKOUT_LINK = 'https://sandbox-api.polar.sh/v1/checkout-links/x/redirect'
+  env.POLAR_LIVE_CHECKOUT_LINK = 'https://sandbox-api.polar.sh/v1/checkout-links/x/redirect'
   expect(await billing()).toBe('misconfigured')
   expect(await (await request('/')).text()).toContain('id="waitlist"')
-  env.POLAR_CHECKOUT_LINK = 'https://buy.polar.sh/polar_cl_x'
+  env.POLAR_LIVE_CHECKOUT_LINK = 'https://buy.polar.sh/polar_cl_x'
   expect(await billing()).toBe('live')
   const page = await (await request('/')).text()
   expect(page).not.toContain('id="waitlist"')
@@ -301,6 +304,17 @@ it('gives back the allowance when a shared limit refuses a send', async () => {
     .prepare("SELECT sum(count) n FROM counters WHERE bucket LIKE 'send-month:%'")
     .get()
   expect(used?.n).toBe(1)
+  // A refused verification email does not use up the account's three either.
+  const [key] = keys
+  await call(key, 'configure', { kindle_email: 'other@kindle.com' })
+  for (let i = 0; i < 4; i++) {
+    const refused = await call(key, 'configure', { send_verification_code: true })
+    expect(refused.content[0].text).toContain('for today')
+  }
+  env.DAILY_SEND_LIMIT = '9'
+  expect(await call(key, 'configure', { send_verification_code: true })).toHaveProperty(
+    'verification',
+  )
   db.close()
 })
 

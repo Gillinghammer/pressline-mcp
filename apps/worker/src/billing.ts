@@ -7,7 +7,7 @@ import { bodyLimit, readText } from './limits.js'
 // Sandbox and production have separate setting names, so a leftover test value cannot take a live
 // role. This also refuses a sandbox value that was pasted into a production setting.
 const production = (env: Env) => {
-  const { POLAR_PRODUCT_ID: product, POLAR_WEBHOOK_SECRET: secret } = env
+  const { POLAR_LIVE_PRODUCT_ID: product, POLAR_LIVE_WEBHOOK_SECRET: secret } = env
   if (!product || !secret) return null
   if (product === env.POLAR_SANDBOX_PRODUCT_ID || secret === env.POLAR_SANDBOX_WEBHOOK_SECRET)
     return null
@@ -24,7 +24,7 @@ export const billingEnv = (env: Env) =>
 export const selling = (env: Env) =>
   billingEnv(env) === 'production' &&
   !!production(env) &&
-  /^https:\/\/(?:buy|api)\.polar\.sh\//.test(env.POLAR_CHECKOUT_LINK ?? '')
+  /^https:\/\/(?:buy|api)\.polar\.sh\//.test(env.POLAR_LIVE_CHECKOUT_LINK ?? '')
 
 export const billingStatus = (env: Env) =>
   billingEnv(env) === 'sandbox' ? 'test' : selling(env) ? 'live' : 'misconfigured'
@@ -43,7 +43,7 @@ export function checkout(env: Env, user: User) {
       throw new HttpError(409, 'This key only builds previews. Create a new key to subscribe.')
   }
   // Operator keys always test against the sandbox.
-  const link = operator ? env.POLAR_SANDBOX_CHECKOUT_LINK : env.POLAR_CHECKOUT_LINK
+  const link = operator ? env.POLAR_SANDBOX_CHECKOUT_LINK : env.POLAR_LIVE_CHECKOUT_LINK
   if (!link) throw new HttpError(503, 'Checkout not configured')
   // Polar copies reference_id to the subscription, which lets the webhook find this account.
   const url = new URL(link)

@@ -132,7 +132,7 @@ ${specimen.styles}
 </header>
 
 <main id="main">
-<p class="notice" id="paid" role="status" hidden>Checkout complete. Your key can send as soon as Polar confirms the subscription, usually within a minute.</p>
+<p class="notice" id="paid" role="status" hidden>Checkout complete. Polar usually confirms the subscription within a minute.</p>
 
 <div class="lead">
 <div>

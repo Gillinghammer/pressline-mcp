@@ -39,9 +39,9 @@ Set secrets with `npx wrangler secret put NAME`. Everything else is under `[vars
 | `HASH_SECRET`                                                                             | Secret              | Required. Keys the hashes in limit counters and verification codes           |
 | `ADMIN_TOKEN`                                                                             | Secret              | Protects `/api/admin`. Without it those routes return 404                    |
 | `POLAR_ENV`                                                                               | Var                 | `sandbox` or `production`                                                    |
-| `POLAR_PRODUCT_ID`                                                                        | Var                 | The $5 a month product in Polar production                                   |
-| `POLAR_WEBHOOK_SECRET`                                                                    | Secret              | Signing secret of the production webhook                                     |
-| `POLAR_CHECKOUT_LINK`                                                                     | Secret              | Production Checkout Link for that product                                    |
+| `POLAR_LIVE_PRODUCT_ID`                                                                   | Var                 | The $5 a month product in Polar production                                   |
+| `POLAR_LIVE_WEBHOOK_SECRET`                                                               | Secret              | Signing secret of the production webhook                                     |
+| `POLAR_LIVE_CHECKOUT_LINK`                                                                | Secret              | Production Checkout Link for that product                                    |
 | `POLAR_SANDBOX_PRODUCT_ID`, `POLAR_SANDBOX_WEBHOOK_SECRET`, `POLAR_SANDBOX_CHECKOUT_LINK` | Var, Secret, Secret | Optional. The same three for Polar Sandbox. Operator keys use them for tests |
 | `X_PIXEL_ID`                                                                              | Var                 | Turns on the X Pixel and its consent notice                                  |
 | `X_LEAD_EVENT_ID`, `X_PURCHASE_EVENT_ID`                                                  | Var                 | Event IDs from X Events Manager, such as `tw-abc12-def34`                    |
@@ -59,15 +59,15 @@ Until you do this, the site shows a waitlist and nobody can pay.
 4. Set the two production secrets. Leave the `POLAR_SANDBOX_` settings as they are.
 
    ```sh
-   npx wrangler secret put POLAR_CHECKOUT_LINK
-   npx wrangler secret put POLAR_WEBHOOK_SECRET
+   npx wrangler secret put POLAR_LIVE_CHECKOUT_LINK
+   npx wrangler secret put POLAR_LIVE_WEBHOOK_SECRET
    ```
 
-5. In `wrangler.toml`, set `POLAR_ENV = "production"` and `POLAR_PRODUCT_ID` to the new ID. Then run `npm run deploy`.
+5. In `wrangler.toml`, set `POLAR_ENV = "production"` and `POLAR_LIVE_PRODUCT_ID` to the new ID. Then run `npm run deploy`.
 6. Run `curl https://presslinemcp.com/api/health`. It should say `"billing":"live"`. If it says `misconfigured`, a setting is missing or still belongs to the sandbox. The site keeps the waitlist up until that is fixed.
 7. Buy one subscription with a real card. Check that `configure` reports `"access":"paid"`. Then revoke the subscription in Polar and refund it.
 
-To close signups again, set `POLAR_ENV` back to `sandbox` and deploy. Leave the production product and secrets in place. Keys that already paid keep working, and their renewals and cancellations still arrive. An event belongs to the environment whose secret signed it, whatever `POLAR_ENV` says.
+To close signups again, delete the Checkout Link in Polar, because a link someone saved still takes payments. Then set `POLAR_ENV` back to `sandbox` and deploy. Leave the production product and secrets in place. Keys that already paid keep working, and their renewals and cancellations still arrive. An event belongs to the environment whose secret signed it, whatever `POLAR_ENV` says.
 
 ## Campaign attribution
 
