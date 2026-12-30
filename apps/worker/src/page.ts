@@ -6,10 +6,10 @@ export const contact = 'hello@presslinemcp.com'
 
 // Link previews need absolute addresses. They name the public site even on a local server.
 const site = 'https://presslinemcp.com'
-// Drawn by scripts/share-card. X and others cache by address, so rename the file if the art changes.
-const shareImage = site + '/og.png'
+// Drawn by scripts/share-card. X and others cache by address, so change the version if the art changes.
+const shareImage = site + '/og.png?v=3'
 const shareAlt =
-  'Pressline. Send articles to your Kindle just by asking. Get your favorite Substacks and blogs delivered every morning. Beside the words, a Kindle shows the cover of a book with four articles.'
+  'Pressline. Anything your AI can make, on your Kindle. Below the words, four Kindles show a daily digest, a diagram of an e-ink screen, a wireframe of a phone app and a bedtime story.'
 
 /** The parts of <head> every page shares. `path` is the page's own address on the site. */
 export const head = (path: string, title: string, description: string) => `<meta charset="utf-8">

@@ -32,97 +32,86 @@
     }
     .word {
       position: absolute;
-      left: 60px;
-      top: 44px;
+      right: 60px;
+      top: 153px;
       font-weight: 600;
-      font-size: 64px;
+      font-size: 56px;
       line-height: 1;
       letter-spacing: -0.015em;
     }
     h1 {
       position: absolute;
-      left: 56px;
-      top: 144px;
+      left: 57px;
+      top: 20px;
       font-weight: 600;
-      font-size: 112px;
-      line-height: 0.93;
+      font-size: 92px;
+      line-height: 1.06;
       letter-spacing: -0.022em;
     }
-    h1 span,
-    .deck span {
+    h1 span {
       display: block;
       white-space: nowrap;
     }
-    .deck {
+    .row {
       position: absolute;
       left: 60px;
-      top: 502px;
-      font-size: 38px;
-      line-height: 1.2;
+      right: 60px;
+      top: 246px;
+      display: flex;
+      justify-content: space-between;
     }
     .device {
-      position: absolute;
-      left: 784px;
-      top: 48px;
-      width: 356px;
-      height: 500px;
+      position: relative;
+      width: 246px;
       background: var(--ink);
-      border-radius: 25px;
-      padding: 22px 22px 0;
+      border-radius: 17px;
+      padding: 13px 13px 28px;
     }
     .screen {
       position: relative;
-      aspect-ratio: 3/4;
       background: #fff;
     }
     .screen img {
       display: block;
       width: 100%;
-      height: 100%;
+      height: auto;
     }
-    .screen::before {
+    .screen::after {
       content: '';
       position: absolute;
       inset: 0;
       background: var(--ground);
       mix-blend-mode: multiply;
     }
-    .chin {
-      display: flex;
-      justify-content: space-between;
-      padding-top: 11px;
-    }
-    .chin svg {
-      width: 62px;
-      height: 40px;
-      border: 2px solid #888;
-      border-radius: 8px;
-      fill: none;
-      stroke: var(--ground);
-      stroke-width: 2.5;
-    }
-    /* Dots of exactly two pixels, so none of them blur. */
     .shadow {
       position: absolute;
-      left: 778px;
-      top: 548px;
-      width: 368px;
-      image-rendering: pixelated;
+      left: -15px;
+      top: 100%;
+      width: 276px;
     }
   </style>
   <body>
     <p class="word">Pressline</p>
-    <h1><span>Send articles</span><span>to your Kindle</span><span>just by asking</span></h1>
-    <p class="deck">
-      <span>Get your favorite Substacks and blogs</span><span>delivered every morning.</span>
-    </p>
-    <div class="device">
-      <div class="screen"><img src="cover.svg" alt="" /></div>
-      <div class="chin">
-        <svg viewBox="-20 -8 60 36"><path d="M12.5 4 L6.5 10 L12.5 16" /></svg>
-        <svg viewBox="-20 -8 60 36"><path d="M7.5 4 L13.5 10 L7.5 16" /></svg>
+    <h1><span>Anything your AI can make,</span><span>on your Kindle.</span></h1>
+    <div class="row">
+      <div class="device">
+        <div class="screen"><img src="../../apps/worker/public/gallery/digest.png" alt="" /></div>
+        <img class="shadow" src="shadow.png" alt="" />
+      </div>
+      <div class="device">
+        <div class="screen"><img src="../../apps/worker/public/gallery/diagram.png" alt="" /></div>
+        <img class="shadow" src="shadow.png" alt="" />
+      </div>
+      <div class="device">
+        <div class="screen">
+          <img src="../../apps/worker/public/gallery/wireframe.png" alt="" />
+        </div>
+        <img class="shadow" src="shadow.png" alt="" />
+      </div>
+      <div class="device">
+        <div class="screen"><img src="../../apps/worker/public/gallery/story.png" alt="" /></div>
+        <img class="shadow" src="shadow.png" alt="" />
       </div>
     </div>
-    <img class="shadow" src="shadow.png" alt="" />
   </body>
 </html>
