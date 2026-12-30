@@ -115,8 +115,12 @@ test('keeps articles that mention an html tag and refuses pages without text', a
   const page = `<!DOCTYPE html><!-- note --><html><head><title>Markup</title></head><body><article><div data-mw='{"code":"<html lang>"}'>${text}</div></article></body></html>`
   const story = await extractUrl('https://example.org/markup', serve(page))
   expect(story.html).toContain('A paragraph about markup.')
-  const shell = '<html><head><title>App</title></head><body><div id="root"></div></body></html>'
-  await expect(extractUrl('https://example.org/app', serve(shell))).rejects.toThrow(
-    'No readable text',
-  )
+  for (const shell of [
+    '<html><head><title>App</title></head><body><div id="root"></div></body></html>',
+    '<head><title>App</title></head><body><div id="root"></div></body>',
+    '<html><head><title>App</title></head><body><button>Start</button></body></html>',
+  ])
+    await expect(extractUrl('https://example.org/app', serve(shell))).rejects.toThrow('No readable')
+  const late = `<!doctype html><script src="/s.js"></script><html><head><title>Late</title></head><body>${text}</body></html>`
+  expect((await extractUrl('https://example.org/late', serve(late))).title).toBe('Late')
 })

@@ -41,6 +41,9 @@ function wrap(parts: Fragment[], tag: string, block: boolean, attrs = '') {
   return result
 }
 
+/** Elements a book leaves out, along with everything inside them. */
+export const unprintable = 'script,style,iframe,noscript,object,embed,template,form,head,button'
+
 export async function renderBody(
   article: Article,
   prefix: string,
@@ -50,9 +53,7 @@ export async function renderBody(
 ) {
   const { document } = parseHTML(`<html><body>${article.html}</body></html>`)
   const root = document.body
-  root
-    .querySelectorAll('script,style,iframe,noscript,object,embed,template,form,head,button')
-    .forEach((el) => el.remove())
+  root.querySelectorAll(unprintable).forEach((el) => el.remove())
   const assets = new Map<string, ImageAsset>()
   const paths = new Map<Element, string>()
   const images = Array.from(root.querySelectorAll('img')).slice(0, budget.attempts)

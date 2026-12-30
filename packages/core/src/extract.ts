@@ -1,15 +1,16 @@
 import { Readability } from '@mozilla/readability'
 import { parseHTML } from 'linkedom'
 import { marked } from 'marked'
+import { unprintable } from './body.js'
 import { download } from './http.js'
 import type { Article, ArticleInput, ImageOptions } from './types.js'
 
-// Only a leading <html> tag makes a full page. Articles about HTML carry one inside attributes.
-const fullPage = /^\s*(?:<\?xml[^>]*>\s*|<!--[\s\S]*?-->\s*|<!doctype[^>]*>\s*)*<html[\s>]/i
-
-function parse(html: string) {
+/** Extracted content is a fragment, even when an attribute in it mentions an <html> tag. */
+function parse(html: string, fragment = false) {
   return parseHTML(
-    fullPage.test(html) ? html : '<html><head></head><body>' + html + '</body></html>',
+    !fragment && /<html[\s>]/i.test(html)
+      ? html
+      : '<html><head></head><body>' + html + '</body></html>',
   ).document
 }
 
@@ -36,8 +37,8 @@ function resolve(value: string | null | undefined, base?: string) {
   }
 }
 
-function normalize(article: Omit<Article, 'images' | 'headings'>): Article {
-  const { body } = parse(article.html)
+function normalize(article: Omit<Article, 'images' | 'headings'>, fragment = false): Article {
+  const { body } = parse(article.html, fragment)
   body
     .querySelectorAll(
       'script,iframe,style,noscript,object,embed,form,template,nav,aside,footer,link,meta,base,source,video,audio',
@@ -122,26 +123,31 @@ export async function extractUrl(url: string, options: ImageOptions = {}): Promi
   } catch {
     /* Keep the original DOM available for malformed pages. */
   }
-  const article = normalize({
-    title:
-      meta('og:title') ||
-      result?.title ||
-      doc.querySelector('h1')?.textContent?.trim() ||
-      doc.title ||
-      page.url,
-    byline: result?.byline || meta('author') || undefined,
-    siteName: result?.siteName || meta('og:site_name') || new URL(page.url).hostname,
-    publishedDate:
-      result?.publishedTime ||
-      meta('article:published_time') ||
-      doc.querySelector('time')?.getAttribute('datetime') ||
-      undefined,
-    excerpt: result?.excerpt || meta('description') || meta('og:description') || undefined,
-    url: page.url,
-    html: result?.content || (doc.querySelector('article,main') ?? doc.body).innerHTML,
-  })
+  const article = normalize(
+    {
+      title:
+        meta('og:title') ||
+        result?.title ||
+        doc.querySelector('h1')?.textContent?.trim() ||
+        doc.title ||
+        page.url,
+      byline: result?.byline || meta('author') || undefined,
+      siteName: result?.siteName || meta('og:site_name') || new URL(page.url).hostname,
+      publishedDate:
+        result?.publishedTime ||
+        meta('article:published_time') ||
+        doc.querySelector('time')?.getAttribute('datetime') ||
+        undefined,
+      excerpt: result?.excerpt || meta('description') || meta('og:description') || undefined,
+      url: page.url,
+      html: result?.content || (doc.querySelector('article,main') ?? doc.body).innerHTML,
+    },
+    true,
+  )
   // Pages built in the browser can arrive empty. Say so instead of sending a blank book.
-  if (!article.images.length && !parse(article.html).body.textContent?.trim())
+  const { body } = parse(article.html, true)
+  body.querySelectorAll(unprintable).forEach((node) => node.remove())
+  if (!article.images.length && !body.textContent?.trim())
     throw new Error('No readable text found on that page. Use send_article with the text instead.')
   return article
 }
