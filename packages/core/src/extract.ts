@@ -4,9 +4,12 @@ import { marked } from 'marked'
 import { download } from './http.js'
 import type { Article, ArticleInput, ImageOptions } from './types.js'
 
+// Only a leading <html> tag makes a full page. Articles about HTML carry one inside attributes.
+const fullPage = /^\s*(?:<\?xml[^>]*>\s*|<!--[\s\S]*?-->\s*|<!doctype[^>]*>\s*)*<html[\s>]/i
+
 function parse(html: string) {
   return parseHTML(
-    /<html[\s>]/i.test(html) ? html : '<html><head></head><body>' + html + '</body></html>',
+    fullPage.test(html) ? html : '<html><head></head><body>' + html + '</body></html>',
   ).document
 }
 
@@ -119,7 +122,7 @@ export async function extractUrl(url: string, options: ImageOptions = {}): Promi
   } catch {
     /* Keep the original DOM available for malformed pages. */
   }
-  return normalize({
+  const article = normalize({
     title:
       meta('og:title') ||
       result?.title ||
@@ -137,4 +140,8 @@ export async function extractUrl(url: string, options: ImageOptions = {}): Promi
     url: page.url,
     html: result?.content || (doc.querySelector('article,main') ?? doc.body).innerHTML,
   })
+  // Pages built in the browser can arrive empty. Say so instead of sending a blank book.
+  if (!article.images.length && !parse(article.html).body.textContent?.trim())
+    throw new Error('No readable text found on that page. Use send_article with the text instead.')
+  return article
 }

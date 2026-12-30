@@ -108,3 +108,15 @@ test('URL extraction honors the page charset and refuses files that are not web 
     'not a web page',
   )
 })
+
+test('keeps articles that mention an html tag and refuses pages without text', async () => {
+  const serve = (html: string) => ({ fetch: async () => new Response(html) }) as never
+  const text = '<p>' + 'A paragraph about markup. '.repeat(20) + '</p>'
+  const page = `<!DOCTYPE html><!-- note --><html><head><title>Markup</title></head><body><article><div data-mw='{"code":"<html lang>"}'>${text}</div></article></body></html>`
+  const story = await extractUrl('https://example.org/markup', serve(page))
+  expect(story.html).toContain('A paragraph about markup.')
+  const shell = '<html><head><title>App</title></head><body><div id="root"></div></body></html>'
+  await expect(extractUrl('https://example.org/app', serve(shell))).rejects.toThrow(
+    'No readable text',
+  )
+})

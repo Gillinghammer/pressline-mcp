@@ -46,7 +46,8 @@ export function htmlResponse(
   return new Response(body, {
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
-      'Cache-Control': 'no-store',
+      // no-transform stops Cloudflare adding its own analytics script, which our policy rules out.
+      'Cache-Control': 'no-store, no-transform',
       'Content-Security-Policy': policy.join('; '),
       'Referrer-Policy': 'strict-origin-when-cross-origin',
       'X-Content-Type-Options': 'nosniff',
