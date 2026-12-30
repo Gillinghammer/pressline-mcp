@@ -11,7 +11,7 @@ import {
 import { withNewspaper, sendDue } from './newspapers.js'
 import { z } from 'zod'
 import { note } from './attribution.js'
-import { billingClosed, checkout, checkoutPlan, selling } from './billing.js'
+import { checkout, checkoutPlan, subscribeStep } from './billing.js'
 import { HttpError, json, type EmailSender, type Env, type User } from './env.js'
 import {
   accountLimits,
@@ -40,8 +40,15 @@ import {
 
 export { isTestInbox, kindleEmail }
 
-const tools = [...structuredClone(toolDefinitions), ...onboardingTools]
+type Tool = (typeof toolDefinitions)[number] | (typeof onboardingTools)[number]
+const tools: (Tool & { annotations?: { readOnlyHint: true } })[] = [
+  ...structuredClone(toolDefinitions),
+  ...onboardingTools,
+]
 for (const tool of tools) {
+  // Assistants can run these without asking the reader to approve each one.
+  if (['check_setup', 'list_feeds', 'list_recent_sends'].includes(tool.name))
+    tool.annotations = { readOnlyHint: true }
   const properties = tool.inputSchema.properties as Record<string, unknown>
   delete properties.file_path
   delete properties.save_path
@@ -116,20 +123,12 @@ async function refusal(env: Env, user: User) {
     return isTestInbox(email, env)
       ? null
       : 'Operator keys only send to inboxes in TEST_RECIPIENT_ALLOWLIST.'
-  if (user.access !== 'paid')
-    return notPaid(env, user) + ' To build a preview, set dry_run to true.'
+  if (user.access !== 'paid') return subscribeStep(env, user)
   if (!isKindle(email))
     return `Hosted delivery only sends to @kindle.com and @free.kindle.com addresses, and this account is set to ${email}. Use configure to set your Send-to-Kindle address, or set dry_run to true to preview with any address.`
   if (!(await isVerified(env, user.id, email)))
     return `Confirm that ${email} is your Kindle first. Call check_setup for the next step. For a 6 digit code instead, approve ${sender(env)} at Amazon, call configure with send_verification_code set to true, then call configure with the verification_code that arrives on the Kindle.`
   return null
-}
-
-function notPaid(env: Env, user: User) {
-  if (!selling(env)) return billingClosed
-  return user.mode === 'live' && user.billing_env === 'production'
-    ? 'Subscribe to turn on sending for this key: call configure with start_checkout set to true for the link.'
-    : 'This key only builds previews. Create a new key at https://presslinemcp.com to subscribe.'
 }
 
 class ToolError extends Error {}
@@ -214,11 +213,20 @@ async function execute(
   if (name === 'setup_kindle') return setupKindle(env, user, args, sender(env))
   if (name === 'start_checkout') {
     const { plan } = checkoutInput.parse(args)
-    return { checkout_url: await checkoutLink(env, user, plan) }
+    return {
+      checkout_url: await checkoutLink(env, user, plan),
+      setup_next_step:
+        'Share this link. When the reader says they have paid, call check_setup to confirm it.',
+    }
   }
   if (['add_feed', 'remove_feed', 'list_feeds', 'set_digest_schedule'].includes(name)) {
     if (name === 'add_feed' && !(await take(env, 'feed', user.id, 30, DAY)))
       throw new ToolError('This key can add feeds 30 times a day.')
+    // The hourly job skips accounts that cannot send, so say so now instead of missing every issue.
+    if (name === 'set_digest_schedule' && args.enabled === true) {
+      const refused = await refusal(env, user)
+      if (refused) throw new ToolError('Daily delivery is still off. ' + refused)
+    }
     return withNewspaper(env, user.id, async (state, save) => {
       const result = await readable(() => manageNewspaper(state, name, args))
       if (name !== 'list_feeds') await save(state)
@@ -317,7 +325,12 @@ async function execute(
     if (!provider) throw new ToolError('Mail delivery is not configured.')
   } else if (!dry) {
     const refused = await refusal(env, user)
-    if (refused) throw new ToolError(refused)
+    if (refused)
+      throw new ToolError(
+        user.access === 'preview'
+          ? 'Nothing was sent. ' + refused + ' To build a preview, set dry_run to true.'
+          : refused,
+      )
     if (!provider) throw new ToolError('Mail delivery is not configured.')
   }
   const { builds } = accountLimits[user.access]
@@ -383,7 +396,7 @@ async function dispatch(
   // Agents that did not ask for a preview need to know that nothing was sent.
   const result =
     dry && args.dry_run !== true
-      ? { ...sent, note: 'Preview only. Nothing was emailed. ' + notPaid(env, user) }
+      ? { ...sent, note: 'Preview only. Nothing was emailed. ' + subscribeStep(env, user) }
       : sent
   try {
     if (testBook)
@@ -451,7 +464,7 @@ export async function mcp(request: Request, user: User, env: Env) {
       return success({
         protocolVersion:
           typeof requested === 'string' && supported.includes(requested) ? requested : supported[0],
-        instructions: instructions(sender(env)),
+        instructions: instructions(env, sender(env)),
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'pressline', version: '0.1.0' },
       })

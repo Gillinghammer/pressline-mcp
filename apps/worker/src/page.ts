@@ -11,6 +11,10 @@ const shareImage = site + '/og.png?v=4'
 const shareAlt =
   'Pressline. Anything your AI can make, on your Kindle. Beside the words, a large Kindle shows a bedtime story called The Fox Who Borrowed the Moon. In its picture, a fox on a hill holds the moon on a string.'
 
+/** The site also answers over http. The address people copy must still be the secure one. */
+export const secure = (origin: string) =>
+  origin.replace(/^http:(?!\/\/(?:localhost|127\.0\.0\.1)\b)/, 'https:')
+
 /** The parts of <head> every page shares. `path` is the page's own address on the site. */
 export const head = (path: string, title: string, description: string) => `<meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -39,7 +43,7 @@ export const head = (path: string, title: string, description: string) => `<meta
 export const header = (home = '') => `<header class="wrap bar">
 <a class="word" href="${home || '#top'}">Pressline</a>
 <nav aria-label="Main">
-<a href="${home}#install">Set it up</a>
+<a href="/install">Set it up</a>
 <a href="${home}#pricing">Pricing</a>
 <a href="${home}#developers">For developers</a>
 </nav>
@@ -61,9 +65,9 @@ ${extra}</nav>
 /** Sends HTML with a strict content policy. X hosts are allowed only in the pixel's own frame. */
 export function htmlResponse(
   body: string,
-  options: { nonce?: string; x?: boolean; frames?: boolean } = {},
+  options: { nonce?: string; x?: boolean; frames?: boolean; video?: boolean } = {},
 ) {
-  const { nonce, x, frames } = options
+  const { nonce, x, frames, video } = options
   const script = [
     ...(nonce ? [`'nonce-${nonce}'`] : []),
     x ? 'https://static.ads-twitter.com' : `${pulse}/p.js`,
@@ -75,6 +79,8 @@ export function htmlResponse(
     "form-action 'self'",
     `frame-ancestors ${x ? "'self'" : "'none'"}`,
     ...(frames ? ["frame-src 'self'"] : []),
+    // The install page plays its loops from memory.
+    ...(video ? ['media-src blob:'] : []),
     "font-src 'self'",
     "style-src 'unsafe-inline'",
     `script-src ${script.join(' ')}`,

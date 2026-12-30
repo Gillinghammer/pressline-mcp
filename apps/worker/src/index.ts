@@ -14,6 +14,7 @@ import { HttpError, json, type Env } from './env.js'
 import { findUser, insertKey } from './keys.js'
 import { limitBurst, limitDaily, readJson, readText, bodyLimit } from './limits.js'
 import { kindleEmail, kindleNote, mcp, runScheduled, sender } from './mcp.js'
+import { install } from './install.js'
 import { landing } from './landing.js'
 import { privacy, terms } from './legal.js'
 import { cleanId, pixelFrame, textPage } from './page.js'
@@ -108,6 +109,8 @@ async function route(request: Request, env: Env, ctx: ExecutionContext) {
         askFirst: asksFirst(request),
         pixel: !!cleanId(env.X_PIXEL_ID),
       })
+    case 'GET /install':
+      return install({ origin, open: selling(env), sender: sender(env) })
     case 'GET /x-pixel': {
       const pixel = cleanId(env.X_PIXEL_ID)
       if (!pixel) return json({ error: 'Not found' }, 404)

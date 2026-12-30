@@ -16,7 +16,7 @@ export const css = `
 /* The script sets --notice to the room the ad notice takes, so it never covers what has focus. */
 html{-webkit-text-size-adjust:100%;scroll-padding-bottom:var(--notice,0px)}
 body{margin:0;background:var(--ground);color:var(--ink);font:400 1.0625rem/1.5 var(--sans)}
-h1,h2,h3,p,dl,dd,ol,ul,figure,pre{margin:0;padding:0}
+h1,h2,h3,p,dl,dd,ol,ul,figure{margin:0;padding:0}
 p,dd,li{text-wrap:pretty}
 h1{font:600 clamp(2.9rem,15vw,6.75rem)/.93 var(--serif);letter-spacing:-.022em;text-wrap:balance}
 h2{font:600 clamp(2.5rem,4.4vw,3.5rem)/1 var(--serif);letter-spacing:-.012em;text-wrap:balance}
@@ -80,16 +80,27 @@ input::placeholder{color:#666;opacity:1}
 .step .said{margin-top:.75rem;font-weight:600}
 .step .said:empty{margin:0}
 .said.error{border-left:4px solid;padding-left:.75rem}
-/* The width holds while the label changes to Copied. */
-.copy{min-width:15rem}
 .then{margin-top:.75rem}
-.code summary{width:fit-content;padding:.65rem .5rem;margin-left:-.5rem;font-weight:600;cursor:pointer}
-.code summary:focus-visible{outline-offset:-3px}
-.code pre{margin-bottom:.75rem;border:2px solid;border-radius:8px}
-pre{padding:1rem;font:400 .875rem/1.65 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
-/* Wrapped code keeps its indent and breaks between words, never inside a flag such as --header. */
-.line{display:block}
-.line span{display:inline-block;max-width:100%;text-indent:0}
+
+/* The install page. Steps beside the loop that shows them. */
+.top{padding-block:1.75rem 2.75rem}
+.top h1{font-size:clamp(2.9rem,9vw,5.5rem)}
+.top .deck{margin-top:1rem;max-width:44rem}
+.how{display:grid;grid-template-columns:minmax(0,6fr) minmax(0,7fr);gap:1.5rem 3.5rem;align-items:start}
+.how h2{margin-bottom:1.25rem}
+.how ol{padding-left:1.4rem}
+.how li{padding-left:.35rem}
+.how li+li{margin-top:.8rem}
+.how li::marker{font-weight:600}
+.how .fine{margin-top:1.1rem}
+.take{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem .75rem;margin-top:.5rem}
+.take code{padding:.55rem .75rem;border:1px solid var(--rule);border-radius:8px}
+.take .btn{min-height:2.75rem;min-width:6.5rem;padding:.4rem 1rem;font-size:1rem}
+.loop video{display:block;width:100%;height:auto;aspect-ratio:4/3;border:2px solid;border-radius:12px}
+.loop .btn{display:flex;margin:.75rem 0 0 auto;min-height:2.75rem;padding:.4rem 1rem;font-size:1rem}
+.apps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2rem 3rem;margin-top:1.5rem}
+.apps h3{margin-bottom:.6rem}
+.apps p+p{margin-top:.6rem}
 
 .soon{background:var(--ink);color:var(--ground);border-radius:8px;margin-bottom:1rem;padding:1.1rem}
 .soon a{color:inherit}
@@ -133,8 +144,13 @@ pre{padding:1rem;font:400 .875rem/1.65 var(--mono);white-space:pre-wrap;overflow
 }
 @media (max-width:60rem){
   .hero{grid-template-columns:minmax(0,1fr);row-gap:1rem;padding-block:1rem 1.75rem}
-  .last,.split,.ask{grid-template-columns:minmax(0,1fr)}
+  .last,.split,.ask,.how,.apps{grid-template-columns:minmax(0,1fr)}
   .last,.split{row-gap:1.25rem}
+  /* The loop goes between the heading and its steps. */
+  .how{gap:1rem}
+  .how>div:first-child{display:contents}
+  .how h2{order:-2;margin:0}
+  .how .loop{order:-1}
   .strip{--edge:clamp(1.25rem,4.2vw,3.75rem);margin-inline:calc(-1*var(--edge));padding-bottom:.5rem;overflow-x:auto;scroll-snap-type:x mandatory;scroll-padding-inline:var(--edge);scrollbar-width:none}
   .strip::-webkit-scrollbar{display:none}
   .strip:focus-visible{outline-offset:-3px}
@@ -151,7 +167,6 @@ pre{padding:1rem;font:400 .875rem/1.65 var(--mono);white-space:pre-wrap;overflow
   .bar nav{column-gap:clamp(.75rem,4vw,1.25rem);font-size:clamp(.9375rem,4.2vw,1rem)}
   .acts .btn{flex:1 1 10rem;padding-inline:.75rem}
   .price .btn,.row .btn{width:100%}
-  .copy{width:100%}
 }
 @media (hover:hover){
   .btn:hover{background:var(--ink);color:var(--ground)}

@@ -1,7 +1,7 @@
 import { gallery } from './gallery.js'
 import { clientScript } from './landing-script.js'
 import { css } from './landing-styles.js'
-import { footer, head, header, htmlResponse, repo } from './page.js'
+import { footer, head, header, htmlResponse, repo, secure } from './page.js'
 
 export interface LandingOptions {
   origin: string
@@ -12,9 +12,6 @@ export interface LandingOptions {
   /** True when an X Pixel ID is set. */
   pixel: boolean
 }
-
-const escape = (text: string) =>
-  text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 
 // The main copy is for people who do not write code. Technical words belong in the developers line.
 const description =
@@ -34,7 +31,7 @@ const hero = (open: boolean) => `<div class="wrap hero">
 <div>
 <p class="deck">Just ask your assistant to send it.</p>
 <div class="acts">
-<a class="btn solid" href="#install">Set it up</a>
+<a class="btn solid" href="/install">Set it up</a>
 ${open ? '' : '<a class="btn" href="#waitlist">Join the waitlist</a>'}
 </div>
 </div>
@@ -62,38 +59,7 @@ ${tiles
 <p class="fine">Real pages, made by Pressline. Substack post by <a href="${credit.url}">${credit.author}</a>, <a href="${credit.licenseUrl}">${credit.license}</a>.</p>
 </section>`
 
-// Boxes each line and each word, for .line in the stylesheet. The text itself stays exact to copy.
-// Commands and list items indent where they wrap. Sentences, which start with a capital, do not.
-const wrapped = (text: string) =>
-  text.replace(/^( *).*\n?/gm, (line, { length }: string) => {
-    const words = line.replace(/\S+/g, (word) => `<span>${escape(word)}</span>`)
-    const indent = /^[A-Z]/.test(line) ? 0 : length + 2
-    return `<span class="line" style="padding-left:${indent}ch;text-indent:-${indent}ch">${words}</span>`
-  })
-/** People paste this into their assistant, so it speaks to the assistant for them. */
-const installPrompt = (
-  address: string,
-) => `Add Pressline to this app, then set it up with my Kindle.
-
-It is a remote MCP server. Name it pressline. The URL is ${address}
-
-- Claude Code: run
-  claude mcp add --scope user --transport http pressline ${address}
-- Codex: run
-  codex mcp add pressline --url ${address}
-- Cursor: merge into ~/.cursor/mcp.json
-  {"mcpServers":{"pressline":{"url":"${address}"}}}
-- Other apps: add that URL, or tell me the steps.
-
-If I need to sign in, help me. Claude Code has "claude mcp login pressline" and Codex has "codex mcp login pressline".
-
-If you cannot see its tools yet, tell me to start a new chat or reconnect, then say "Set up Pressline with my Kindle."
-
-Once you can, call check_setup and walk me through each step.`
-
-const setUp = ({ origin, open }: LandingOptions) => {
-  const address = origin + '/mcp'
-  return `<section class="wrap sec" id="install">
+const setUp = ({ open }: LandingOptions) => `<section class="wrap sec" id="install">
 <div class="split">
 <h2>Set it up</h2>
 <div>
@@ -102,17 +68,16 @@ ${
     ? ''
     : '<p class="soon"><b>Sending is not open yet.</b> You can connect now and get a test book on your Kindle. <a href="#waitlist">Join the waitlist</a> and we will email you when you can send your own articles.</p>'
 }
-<button type="button" class="btn solid copy" data-copy="install-prompt">Copy install prompt</button>
-<p class="then">Paste it into your AI assistant. It walks you through the rest.</p>
-<details class="code">
-<summary>Show prompt</summary>
-<pre id="install-prompt">${wrapped(installPrompt(address))}</pre>
-</details>
-<p class="fine">Or in Claude: Customize &gt; Connectors &gt; Add &gt; Add custom connector. Paste <code>${address}</code></p>
+<p class="deck">Which assistant do you use?</p>
+<div class="acts">
+<a class="btn solid" href="/install#claude">Claude</a>
+<a class="btn solid" href="/install#chatgpt">ChatGPT</a>
+<a class="btn" href="/install#other">Something else</a>
+</div>
+<p class="then">Each has a short video to follow. Setup and a test book are free.</p>
 </div>
 </div>
 </section>`
-}
 
 const waitlist = `<div class="step last" id="waitlist">
 <div>
@@ -134,7 +99,7 @@ const pricing = ({ open }: LandingOptions) => `<section class="wrap sec" id="pri
 <div class="panel">
 <div class="price">
 <p><b>$5 a month or $50 a year</b> <span>Cancel at any time.</span></p>
-<a class="btn${open ? ' solid' : ''}" href="#install">Set it up</a>
+<a class="btn${open ? ' solid' : ''}" href="/install">Set it up</a>
 </div>
 ${open ? '' : waitlist}
 </div>
@@ -144,7 +109,7 @@ ${open ? '' : waitlist}
 const questions = `<section class="wrap sec" id="questions">
 <h2 class="vh">Questions</h2>
 <dl class="ask">
-<div><dt>Which assistants work?</dt><dd>Claude, Codex, Cursor and any other that lets you add a connector.</dd></div>
+<div><dt>Which assistants work?</dt><dd>Claude, the ChatGPT desktop app, Codex, Cursor and any other that lets you add a connector.</dd></div>
 <div><dt>When does the daily digest come?</dt><dd>At the time you pick, or up to an hour later. If nothing is new, it skips the day.</dd></div>
 <div><dt>Do I get whole articles?</dt><dd>Usually. Some sites share only the start of a post.</dd></div>
 </dl>
@@ -185,7 +150,6 @@ ${footer(pixel ? '<button type="button" class="plain" id="ad-choices">Ad choices
 
 export function landing(options: LandingOptions) {
   const nonce = crypto.randomUUID()
-  // The site also answers over http. The address people copy must still be the secure one.
-  const origin = options.origin.replace(/^http:(?!\/\/(?:localhost|127\.0\.0\.1)\b)/, 'https:')
+  const origin = secure(options.origin)
   return htmlResponse(html({ ...options, origin }, nonce), { nonce, frames: options.pixel })
 }

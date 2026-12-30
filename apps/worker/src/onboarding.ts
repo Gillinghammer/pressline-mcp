@@ -1,19 +1,23 @@
 import { z } from 'zod'
-import { checkoutPlan } from './billing.js'
+import { checkoutPlan, price, selling, subscribeStep } from './billing.js'
 import { HttpError, type Env, type User } from './env.js'
 import { DAY, take, previewTestLimit } from './limits.js'
 
 const settings =
   "Open Amazon's Manage Your Content and Devices, choose Preferences, then scroll to Personal Document Settings. https://www.amazon.com/hz/mycd/myx#/home/settings/pdoc"
 const askAddress =
-  'Ask for the Kindle email under Send-to-Kindle E-Mail Settings. Save it with setup_kindle.'
+  'Ask for the Kindle email under Send-to-Kindle E-Mail Settings. Amazon lists one address for each device, so ask for the one next to their Kindle, not a phone or tablet. Save it with setup_kindle.'
 const approve = (sender: string) =>
   `Ask the reader to add ${sender} to the Approved Personal Document E-mail List. Once they confirm, call setup_kindle with confirmed_amazon_approval set to true.`
 const askArrival =
   'Ask if Welcome to Pressline arrived on the Kindle. Only after the reader says yes, call setup_kindle with arrived set to true.'
 
-export function instructions(sender: string) {
-  return `If setup is unfinished, call check_setup and follow its next step. Share this link for both Amazon steps. ${settings} ${askAddress} ${approve(sender)} Call send_test_book to send a short test book. ${askArrival}`
+export function instructions(env: Env, sender: string) {
+  // Some clients only show the start of this, so the price comes first.
+  const cost = selling(env)
+    ? `Setup and a test book are free. Sending anything else needs a subscription, ${price}. Say so when setup starts. `
+    : ''
+  return `${cost}If setup is unfinished, call check_setup and follow its next step. Share this link for both Amazon steps. ${settings} ${askAddress} ${approve(sender)} Call send_test_book to send a short test book. ${askArrival}${selling(env) ? ' Then follow the next step to subscribe. Do not say Pressline can send until setup_complete is true.' : ''}`
 }
 
 export const kindleEmail = z.email().max(254).toLowerCase()
@@ -51,7 +55,7 @@ export const onboardingTools = [
   ),
   tool(
     'start_checkout',
-    'Get a link to subscribe for $5 a month or $50 a year. The reader chooses whether to pay.',
+    `Get a link to subscribe for ${price}. The reader chooses whether to pay.`,
     checkoutInput,
   ),
 ]
@@ -94,6 +98,8 @@ export async function setupState(env: Env, user: User, sender: string) {
     next =
       'You have used all your free test books. Ask if the reader wants a subscription link from start_checkout.'
   else if (!verified) next = 'Call send_test_book to send a short test book to the saved address.'
+  // A verified Kindle is not enough. Without this the assistant says that setup is done.
+  else if (user.access === 'preview') next = `The Kindle works. ${subscribeStep(env, user)}`
   return {
     kindle_email: email || null,
     confirmed_amazon_approval: approved,

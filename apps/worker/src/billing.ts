@@ -28,6 +28,16 @@ export const billingStatus = (env: Env) =>
 export const billingClosed =
   'Billing opens soon, so hosted keys only build previews for now. Join the waitlist at https://presslinemcp.com/#waitlist, or self-host to send today.'
 
+export const price = '$5 a month or $50 a year'
+
+/** What an account that cannot send yet should do about it. */
+export function subscribeStep(env: Env, user: User) {
+  if (!selling(env)) return billingClosed
+  return user.mode === 'live' && user.billing_env === 'production'
+    ? `Sending needs a subscription, ${price}. Tell the reader the price and ask if they want the link. If they do, call start_checkout.`
+    : 'This key only builds previews. Create a new key at https://presslinemcp.com to subscribe.'
+}
+
 export const checkoutPlan = z.enum(['month', 'year']).default('month')
 
 async function stripe(env: Env, path: string, body?: URLSearchParams): Promise<unknown> {

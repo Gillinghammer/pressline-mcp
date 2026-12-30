@@ -1,4 +1,29 @@
 // Runs in the browser. Avoid backslashes and template literals here: this is a string in a string.
+export const copyScript = `/* A copy button names the text it copies. */
+  $$('[data-copy]').forEach((button) => {
+    const label = button.textContent
+    const report = $('#copy-status')
+    let timer
+    button.onclick = async () => {
+      const source = document.getElementById(button.dataset.copy)
+      let said = 'Copied'
+      try {
+        await navigator.clipboard.writeText(source.textContent)
+      } catch {
+        /* Show the text, so the visitor can copy the selection by hand. */
+        getSelection().selectAllChildren(source)
+        said = 'Selected'
+      }
+      button.textContent = said
+      report.textContent = said
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        button.textContent = label
+        report.textContent = ''
+      }, 1600)
+    }
+  })`
+
 export const clientScript = `
 (() => {
   const $ = (s, root = document) => root.querySelector(s)
@@ -186,33 +211,7 @@ export const clientScript = `
   strip.addEventListener('scroll', settle, { passive: true })
   new ResizeObserver(settle).observe(strip)
 
-  /* A copy button names the text it copies, which can be inside a closed disclosure. */
-  $$('[data-copy]').forEach((button) => {
-    const label = button.textContent
-    const report = $('#copy-status')
-    let timer
-    button.onclick = async () => {
-      const source = document.getElementById(button.dataset.copy)
-      let said = 'Copied'
-      try {
-        await navigator.clipboard.writeText(source.textContent)
-      } catch {
-        /* Show the text, so the visitor can copy the selection by hand. */
-        const box = source.closest('details')
-        if (box) box.open = true
-        getSelection().selectAllChildren(source)
-        said = 'Selected'
-      }
-      button.textContent = said
-      report.textContent = said
-      clearTimeout(timer)
-      timer = setTimeout(() => {
-        button.textContent = label
-        report.textContent = ''
-      }, 1600)
-    }
-  })
-
+  ${copyScript}
   const teller = (el) => (text, error) => {
     el.textContent = text
     el.classList.toggle('error', !!error)
@@ -245,5 +244,54 @@ export const clientScript = `
         submit.disabled = false
       }
     }
+})()
+`
+
+/** The loops on /install. Each one loads when it comes into view, and stays still if asked to. */
+export const installScript = `
+(() => {
+  const $ = (s, root = document) => root.querySelector(s)
+  const $$ = (s, root = document) => [...root.querySelectorAll(s)]
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
+  $$('.loop').forEach((box) => {
+    const video = $('video', box)
+    const button = $('button', box)
+    let wanted = !calm
+    let loading = null
+    /* Safari only streams from hosts that serve parts of a file, and ours does not. Fetch it whole. */
+    const load = () =>
+      (loading ??= fetch(video.dataset.src)
+        .then((response) => {
+          if (!response.ok) throw new Error()
+          return response.blob()
+        })
+        .then((file) => {
+          video.src = URL.createObjectURL(file)
+        }))
+    const label = () => {
+      button.textContent = video.paused ? 'Play' : 'Pause'
+    }
+    const play = () =>
+      load()
+        .then(() => video.play())
+        .catch(() => {
+          if (!video.src) loading = null
+        })
+    video.onplay = video.onpause = label
+    button.hidden = false
+    button.onclick = () => {
+      wanted = video.paused
+      if (wanted) play()
+      else video.pause()
+    }
+    new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting && wanted) play()
+        else video.pause()
+      },
+      { threshold: 0.35 },
+    ).observe(box)
+  })
+  ${copyScript}
 })()
 `

@@ -133,9 +133,11 @@ Add `https://presslinemcp.com/mcp` to your assistant as a connector, then sign i
 3. Open the link from your email in the same browser within 15 minutes, then choose **Allow**.
 4. Start a new chat and say, "Set up Pressline with my Kindle."
 
+[presslinemcp.com/install](https://presslinemcp.com/install) shows these steps as short videos. `scripts/install-loops` draws them.
+
 ### Claude Desktop and claude.ai
 
-Choose **Customize**, then **Connectors**. Choose **Add**, then **Add custom connector**. Paste `https://presslinemcp.com/mcp`, choose **Continue**, then **Add**. If you see **Connect**, choose it to sign in.
+Open [your connectors](https://claude.ai/customize/connectors). In the app, they are under **Plugins** or **Customize**. Choose **Add**, then **Add custom connector**. Paste `https://presslinemcp.com/mcp`, choose **Continue**, then **Add**. If you see **Connect**, choose it to sign in.
 
 ### Claude Code
 
@@ -156,13 +158,20 @@ Add this to `~/.cursor/mcp.json`, then choose **Connect** next to Pressline in C
 }
 ```
 
+### ChatGPT desktop app
+
+1. Open **Settings**, then **MCP servers**. Choose **Add server**.
+2. Name it `pressline`, choose **Streamable HTTP**, paste `https://presslinemcp.com/mcp` and save.
+3. Choose **Restart**. ChatGPT cannot see the tools until you do.
+4. Go back to **MCP servers** and choose **Authenticate**.
+
 ### Codex
 
 ```sh
 codex mcp add pressline --url https://presslinemcp.com/mcp
 ```
 
-If no sign-in page opens, run `codex mcp login pressline`.
+If no sign-in page opens, run `codex mcp login pressline`. Then quit and reopen Codex.
 
 ### What happens next
 
@@ -171,7 +180,7 @@ Your assistant calls `check_setup` and guides you through each step:
 1. It asks for your Kindle's email address, with a link to the Amazon page that shows it, and saves it with `setup_kindle`.
 2. It asks you to [approve the sender address](#amazon-approval), `send@presslinemcp.com`.
 3. It sends a short book with `send_test_book` and asks if it arrived.
-4. To send your own reading, ask for a link to subscribe. `start_checkout` returns it.
+4. It tells you the price and offers a link to subscribe from `start_checkout`. Sending and the daily issue stay off until you do.
 
 Before you subscribe, you can send three test books and build previews with `dry_run`. Hosted Pressline only sends to `@kindle.com` and `@free.kindle.com` addresses.
 

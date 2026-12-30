@@ -134,7 +134,7 @@ it('opens real billing from configuration alone and refuses sandbox settings', a
   live()
   const page = await (await request('/')).text()
   expect(page).not.toContain('id="waitlist"')
-  expect(page).toContain('<a class="btn solid" href="#install">Set it up</a>\n</div>')
+  expect(page).toContain('<a class="btn solid" href="/install">Set it up</a>\n</div>')
   const key = await issue('live')
   expect(key).toMatch(/^pl_live_/)
   const forms: URLSearchParams[] = []
@@ -568,7 +568,7 @@ it('gives every public page a link preview with a real image', async () => {
   const { db, env, request } = fixture()
   const image = 'https://presslinemcp.com/og.png?v=4'
   const titles = new Set<string>()
-  for (const path of ['/', '/privacy', '/terms']) {
+  for (const path of ['/', '/install', '/privacy', '/terms']) {
     const page = await (await request(path)).text()
     const tags = [...page.matchAll(/<meta (?:name|property)="([^"]+)" content="([^"]*)">/g)]
     const meta = Object.fromEntries(tags.map(([, name, content]) => [name, content]))
@@ -594,7 +594,7 @@ it('gives every public page a link preview with a real image', async () => {
     expect(meta['og:image:alt']).toBeTruthy()
     expect(meta['twitter:image:alt']).toBe(meta['og:image:alt'])
   }
-  expect(titles.size).toBe(3)
+  expect(titles.size).toBe(4)
   env.X_PIXEL_ID = 'abc12'
   expect(await (await request('/x-pixel')).text()).not.toMatch(/og:|twitter:/)
   const png = readFileSync(new URL('../public' + new URL(image).pathname, import.meta.url))
@@ -630,12 +630,11 @@ it('keeps the public copy plain, gray and true to the prices', async () => {
       /\b(MCP|endpoint|server|remote|EPUB|JSON|self-host\w*|config\w*|OAuth|API|key)\b/i,
     )
   }
-  for (const path of ['/', '/privacy', '/terms']) {
+  for (const path of ['/', '/install', '/privacy', '/terms']) {
     const page = await (await request(path)).text()
     expect(page).toContain('Pressline is a PhoneScreen AI LLC company.')
     // The privacy policy names the companies that handle personal data. No other page says who hosts us.
     if (path !== '/privacy') expect(page).not.toMatch(/Cloudflare|Workers|\bD1\b/)
-    expect(page).not.toContain('ChatGPT')
     const colors = [...page.matchAll(/(?:#|%23)([0-9a-f]{6}|[0-9a-f]{3})\b/gi)]
     expect(colors.length).toBeGreaterThan(5)
     for (const [, color] of colors) expect(color).toMatch(/^(.)\1\1$|^(..)\2\2$/)
@@ -643,53 +642,76 @@ it('keeps the public copy plain, gray and true to the prices', async () => {
   db.close()
 })
 
-it('sets up with one prompt to paste', async () => {
+it('sends people to an install page with steps, copy buttons and a loop for each app', async () => {
   const { db, request, live } = fixture()
   for (const billing of ['closed', 'open']) {
     if (billing === 'open') live()
-    const page = await (await request('/')).text()
-    const start = page.indexOf('id="install"')
-    const install = page.slice(start, page.indexOf('id="pricing"'))
-    expect(start).toBeGreaterThan(0)
-    // The assistant asks for the Kindle address, and nobody copies a key.
-    expect(install).not.toMatch(/<form|<input|Bearer|YOUR_API_KEY/)
-    expect(page).not.toMatch(/key-form|\/api\/keys|\/api\/checkout'|#step-|YOUR_API_KEY/)
-    expect(install).toContain('Paste it into your AI assistant. It walks you through the rest.')
-    expect(install).toContain('Customize &gt; Connectors &gt; Add &gt; Add custom connector')
-    expect(install.includes('Sending is not open yet')).toBe(billing === 'closed')
-
-    // One prompt with one copy button, and no tabs. The prompt stays closed until asked for.
-    expect(page).not.toMatch(/role="?tab|cursor:\/\//)
-    expect(install.match(/<pre\b/g)).toHaveLength(1)
-    expect(install).toMatch(
-      /<details class="code">\n<summary>Show prompt<\/summary>\n<pre id="install-prompt">/,
-    )
-    expect(install.match(/<button[^>]*>.*?<\/button>/g)).toEqual([
-      '<button type="button" class="btn solid copy" data-copy="install-prompt">Copy install prompt</button>',
-    ])
-    expect(page).toContain('id="copy-status" role="status"')
-    // What the button copies: the text of the <pre>.
-    const prompt = /<pre id="install-prompt">(.*?)<\/pre>/s
-      .exec(install)![1]
-      .replace(/<[^>]*>/g, '')
-      .replaceAll('&lt;', '<')
-      .replaceAll('&gt;', '>')
-      .replaceAll('&amp;', '&')
-    const address = /https?:\/\/\S+\/mcp/.exec(prompt)![0]
-    const lines = prompt.split('\n').map((line) => line.trim())
-    expect(lines).toContain(`claude mcp add --scope user --transport http pressline ${address}`)
-    expect(lines).toContain(`codex mcp add pressline --url ${address}`)
-    expect(JSON.parse(lines.find((line) => line.startsWith('{'))!)).toEqual({
-      mcpServers: { pressline: { url: address } },
-    })
-    expect(prompt).toContain('start a new chat or reconnect')
-    expect(prompt).toContain('check_setup')
-    expect(prompt).not.toMatch(/[\u2013\u2014]/)
-
-    // Links within the page all lead somewhere.
-    for (const [, id] of page.matchAll(/href="#([\w-]+)"/g))
-      if (id !== 'top') expect(page).toContain(`id="${id}"`)
+    const home = await (await request('/')).text()
+    for (const id of ['claude', 'chatgpt', 'other']) expect(home).toContain(`/install#${id}`)
+    const response = await request('/install')
+    expect(response.status).toBe(200)
+    expect(response.headers.get('Content-Security-Policy')).toContain('media-src blob:')
+    const page = await response.text()
+    // Nobody copies a key, and the assistant asks for the Kindle address.
+    expect(page).not.toMatch(/<form|<input|Bearer|YOUR_API_KEY|undefined|\u2014/)
+    expect(page.match(/<h1>/g)).toHaveLength(1)
+    expect(page.includes('is not open yet')).toBe(billing === 'closed')
+    expect(page.includes('$5 a month or $50 a year')).toBe(billing === 'open')
+    const loops = [...page.matchAll(/data-src="([^"]+)" poster="([^"]+)"/g)]
+    expect(loops).toHaveLength(3)
+    for (const path of loops.flatMap(([, video, poster]) => [video, poster]))
+      expect(readFileSync(new URL('../public' + path, import.meta.url)).length).toBeGreaterThan(1e4)
+    const text = (id: string) => new RegExp(`id="${id}">(.*?)</code>`).exec(page)![1]
+    const copies = [...page.matchAll(/data-copy="([^"]+)"/g)]
+    expect(copies.length).toBeGreaterThan(5)
+    for (const [, id] of copies) expect(text(id)).toBeTruthy()
+    const address = 'https://example.com/mcp'
+    expect(text('claude-address')).toBe(address)
+    expect(text('chatgpt-address')).toBe(address)
+    expect(JSON.parse(text('cursor-add'))).toEqual({ mcpServers: { pressline: { url: address } } })
+    // Links within each page all lead somewhere.
+    for (const html of [home, page])
+      for (const [, id] of html.matchAll(/href="#([\w-]+)"/g))
+        if (id !== 'top') expect(html).toContain(`id="${id}"`)
+    for (const [, id] of home.matchAll(/href="\/install#([\w-]+)"/g))
+      expect(page).toContain(`id="${id}"`)
   }
+  db.close()
+})
+
+it('says the price and offers checkout before an unpaid reader is told setup is done', async () => {
+  const { db, env, issue, call, live, paid, request } = fixture()
+  live()
+  env.EMAIL = { send: mail() }
+  const key = await issue('live')
+  const start = await request('/mcp', { jsonrpc: '2.0', id: 1, method: 'initialize' }, key)
+  const { instructions } = (await start.json()).result
+  // Codex may only read the first 512 characters.
+  expect(instructions.slice(0, 512)).toContain('$5 a month or $50 a year')
+  expect((await call(key, 'setup_kindle', {})).setup_next_step).not.toContain('start_checkout')
+  await call(key, 'setup_kindle', { confirmed_amazon_approval: true })
+  await call(key, 'send_test_book')
+  const done = await call(key, 'setup_kindle', { arrived: true })
+  expect(done).toMatchObject({ kindle_verified: true, setup_complete: false })
+  expect(done.setup_next_step).toContain('$5 a month or $50 a year')
+  expect(done.setup_next_step).toContain('start_checkout')
+  const send = await call(key, 'send_file', pdf)
+  expect(send.isError).toBe(true)
+  expect(send.content[0].text).toMatch(/^Nothing was sent.*start_checkout/)
+  vi.stubGlobal('fetch', async () => Response.json({ url: 'https://checkout.stripe.com/example' }))
+  expect(await call(key, 'start_checkout')).toMatchObject({
+    checkout_url: 'https://checkout.stripe.com/example',
+    setup_next_step: expect.stringContaining('check_setup'),
+  })
+  // A subscriber is done, and can turn on the daily issue.
+  const subscriber = await paid()
+  expect(await call(subscriber, 'check_setup')).toMatchObject({
+    setup_complete: true,
+    setup_next_step: null,
+  })
+  expect(
+    await call(subscriber, 'set_digest_schedule', { enabled: true, timezone: 'UTC' }),
+  ).toMatchObject({ schedule: { enabled: true } })
   db.close()
 })
 
@@ -937,8 +959,18 @@ it('schedules only eligible newspapers once and preserves stories on preview or 
     expect(await call(key, 'add_feed', { url: 'https://news.substack.com' })).toMatchObject({
       feeds: ['https://news.substack.com/feed'],
     })
-    await call(key, 'set_digest_schedule', { enabled: true, timezone: 'America/New_York' })
   }
+  const daily = { enabled: true, timezone: 'America/New_York' }
+  expect(await call(reader, 'set_digest_schedule', daily)).not.toHaveProperty('isError')
+  const refused = await call(preview, 'set_digest_schedule', daily)
+  expect(refused.isError).toBe(true)
+  expect(refused.content[0].text).toContain('Daily delivery is still off')
+  expect((await call(preview, 'list_feeds')).schedule).toMatchObject({ enabled: false })
+  // Turning it off always works. A schedule left from a subscription that ended sends nothing.
+  expect(
+    await call(preview, 'set_digest_schedule', { ...daily, enabled: false }),
+  ).not.toHaveProperty('isError')
+  db.prepare("UPDATE newspapers SET state=json_set(state,'$.schedule.enabled',json('true'))").run()
   expect(await call(reader, 'send_digest_now', { dry_run: true })).toMatchObject({
     provider: 'dry_run',
     issue: 1,
@@ -1015,10 +1047,10 @@ it('guides a reader from a blank account through delivery and confirms only that
   expect(await call(key, 'list_recent_sends')).toMatchObject([{ filename: attachment.filename }])
   expect(await call(key, 'check_setup')).toMatchObject({ test_sent: true, setup_complete: false })
   expect(await call(key, 'setup_kindle', { arrived: true })).toMatchObject({
-    setup_complete: true,
+    setup_complete: false,
     kindle_verified: true,
+    setup_next_step: expect.stringContaining('Billing opens soon'),
   })
-  expect(await call(key, 'configure')).not.toHaveProperty('setup_next_step')
   await call(key, 'configure', { kindle_email: 'another@kindle.com' })
   expect(await call(key, 'check_setup')).toMatchObject({
     confirmed_amazon_approval: false,
