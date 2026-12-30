@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { json, type Env } from './env.js'
 import { insertKey } from './keys.js'
-import { limitNetwork, readJson } from './limits.js'
+import { limitBurst, readJson } from './limits.js'
 import { isTestInbox, kindleEmail } from './mcp.js'
 
 const digest = async (text: string) =>
@@ -16,7 +16,7 @@ async function authorized(request: Request, env: Env) {
 }
 
 export async function admin(request: Request, env: Env, route: string) {
-  await limitNetwork(request, env, 'admin')
+  await limitBurst(request, env, 'admin')
   if (!(await authorized(request, env))) return json({ error: 'Not found' }, 404)
   switch (route) {
     // Operator keys send real email, but only to inboxes in TEST_RECIPIENT_ALLOWLIST.

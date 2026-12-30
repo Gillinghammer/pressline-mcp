@@ -6,7 +6,7 @@ import {
   type DeliveryOptions,
 } from '@pressline/core'
 import { z } from 'zod'
-import { billingClosed, selling } from './billing.js'
+import { billingClosed, checkout, selling } from './billing.js'
 import { HttpError, json, type EmailSender, type Env, type User } from './env.js'
 import { accountLimits, bodyLimit, DAY, network, readText, reserveSend, take } from './limits.js'
 import { checkCode, issueCode, isVerified } from './verify.js'
@@ -24,6 +24,10 @@ for (const tool of tools) {
       type: 'boolean',
       description:
         'Email a 6 digit code to the Kindle address, to confirm it before the first send.',
+    }
+    properties.start_checkout = {
+      type: 'boolean',
+      description: 'Return a link where the user can subscribe this key.',
     }
     properties.verification_code = {
       type: 'string',
@@ -100,7 +104,7 @@ async function refusal(env: Env, user: User) {
 function notPaid(env: Env, user: User) {
   if (!selling(env)) return billingClosed + ' Set dry_run to true to build a preview.'
   return user.mode === 'live' && user.billing_env === 'production'
-    ? 'Subscribe to turn on sending for this key, or set dry_run to true to build a preview.'
+    ? 'Subscribe to turn on sending for this key: call configure with start_checkout set to true for the link. Or set dry_run to true to build a preview.'
     : 'This key only builds previews. Create a new key at https://presslinemcp.com to subscribe, or set dry_run to true.'
 }
 
@@ -171,6 +175,7 @@ async function execute(
   env: Env,
   user: User,
   net: string,
+  origin: string,
 ) {
   if (name === 'list_recent_sends') {
     const { limit } = z
@@ -191,6 +196,7 @@ async function execute(
         kindle_email: kindleEmail.optional(),
         show_setup_guide: z.boolean().default(true),
         send_verification_code: z.boolean().default(false),
+        start_checkout: z.boolean().default(false),
         verification_code: z
           .string()
           .trim()
@@ -234,6 +240,7 @@ async function execute(
     return {
       kindle_email: recipient,
       kindle_verified: verified,
+      checkout_url: input.start_checkout ? (await checkout(env, user, origin)).url : undefined,
       verification,
       note: kindleNote(recipient),
       mode: user.mode,
@@ -364,6 +371,7 @@ export async function mcp(request: Request, user: User, env: Env) {
           env,
           user,
           network(request),
+          new URL(request.url).origin,
         )
         return success({ content: [{ type: 'text', text: JSON.stringify(result) }] })
       } catch (e) {

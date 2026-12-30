@@ -29,6 +29,20 @@ export async function hash(env: Env, value: string) {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
+async function window(env: Env, name: string, subject: string, seconds: number) {
+  const slot = Math.floor(Date.now() / 1000 / seconds)
+  return { slot, bucket: name + ':' + (await hash(env, [name, subject, slot].join('|'))) }
+}
+
+/** Reads a counter without using it. */
+async function isFull(env: Env, name: string, subject: string, limit: number, seconds: number) {
+  const { bucket } = await window(env, name, subject, seconds)
+  const row = await env.DB.prepare('SELECT count FROM counters WHERE bucket=?')
+    .bind(bucket)
+    .first<{ count: number }>()
+  return (row?.count ?? 0) >= limit
+}
+
 /** One network: an IPv4 address, or the first 64 bits of an IPv6 address. */
 export function network(request: Request) {
   const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown'
@@ -54,8 +68,7 @@ export async function take(
   seconds: number,
 ) {
   if (limit <= 0) return false
-  const slot = Math.floor(Date.now() / 1000 / seconds)
-  const bucket = name + ':' + (await hash(env, [name, subject, slot].join('|')))
+  const { slot, bucket } = await window(env, name, subject, seconds)
   const row = await env.DB.prepare(
     `INSERT INTO counters(bucket,count,expires_ms) VALUES(?,1,?)
     ON CONFLICT(bucket) DO UPDATE SET count=count+1 WHERE counters.count<?
@@ -66,18 +79,33 @@ export async function take(
   return row !== null && row !== undefined
 }
 
-/** Short burst limit per network and route, plus an optional daily limit. */
-export async function limitNetwork(request: Request, env: Env, name: string, perDay?: number) {
-  const subject = network(request)
-  const burst = await env.RATE_IP?.limit({ key: name + '|' + subject })
+/** Short burst limit per network and route. */
+export async function limitBurst(request: Request, env: Env, name: string) {
+  const burst = await env.RATE_IP?.limit({ key: name + '|' + network(request) })
   if (burst && !burst.success) throw new HttpError(429, 'Too many requests. Try again in a minute.')
-  if (perDay !== undefined && !(await take(env, name, subject, perDay, DAY)))
+}
+
+/** Daily limit per network. Take it after validation, so a typo does not use it up. */
+export async function limitDaily(request: Request, env: Env, name: string, perDay: number) {
+  if (!(await take(env, name, network(request), perDay, DAY)))
     throw new HttpError(429, 'Daily limit reached for your network. Try again tomorrow.')
+}
+
+const perRecipient = 40
+const recipientFull =
+  'This Kindle address has reached its daily limit across all keys. It resets at 00:00 UTC.'
+const serviceFull = 'Pressline has reached its sending limit for today. Try again tomorrow.'
+const dailyTotal = (env: Env) => {
+  const total = Number(env.DAILY_SEND_LIMIT ?? 500)
+  return Number.isFinite(total) ? total : 0
 }
 
 /** Returns a message when a send must be refused. Run it just before handing over the email. */
 export async function reserveSend(env: Env, userId: string, access: Access, recipient: string) {
   const limits = accountLimits[access]
+  // Look at the shared limits first, so a refusal there does not use up this account's own.
+  if (await isFull(env, 'send-all', 'all', dailyTotal(env), DAY)) return serviceFull
+  if (await isFull(env, 'send-recipient', recipient, perRecipient, DAY)) return recipientFull
   if (!(await take(env, 'send-hour', userId, limits.sendsPerHour, HOUR)))
     return `This key can send ${limits.sendsPerHour} editions an hour. Try again next hour.`
   if (!(await take(env, 'send-day', userId, limits.sendsPerDay, DAY)))
@@ -85,18 +113,12 @@ export async function reserveSend(env: Env, userId: string, access: Access, reci
   if (!(await take(env, 'send-month', userId, limits.sendsPerMonth, 30 * DAY)))
     return `This key can send ${limits.sendsPerMonth} editions in 30 days.`
   // Counted across accounts, so extra accounts do not buy extra mail to one address.
-  if (!(await take(env, 'send-recipient', recipient.toLowerCase(), 40, DAY)))
-    return 'This Kindle address has reached its daily limit across all keys. It resets at 00:00 UTC.'
+  if (!(await take(env, 'send-recipient', recipient, perRecipient, DAY))) return recipientFull
   return reserveGlobal(env)
 }
 
 export async function reserveGlobal(env: Env) {
-  const total = Number(env.DAILY_SEND_LIMIT ?? 500)
-  if (!(await take(env, 'send-all', 'all', Number.isFinite(total) ? total : 0, DAY))) {
-    console.error('Daily send limit reached for the whole service')
-    return 'Pressline has reached its sending limit for today. Try again tomorrow.'
-  }
-  return null
+  return (await take(env, 'send-all', 'all', dailyTotal(env), DAY)) ? null : serviceFull
 }
 
 /** Reads a body without trusting Content-Length, and stops at the limit. */

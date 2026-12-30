@@ -1,6 +1,6 @@
 import { Webhook } from 'standardwebhooks'
 import { z } from 'zod'
-import { json, type Env, type User } from './env.js'
+import { HttpError, json, type Env, type User } from './env.js'
 import { bodyLimit, readText } from './limits.js'
 
 // The Polar Sandbox product. Production mode refuses it, so test payments never count as real.
@@ -32,22 +32,27 @@ export const billingStatus = (env: Env) =>
 export const billingClosed =
   'Billing opens soon, so hosted keys only build previews for now. Join the waitlist at https://presslinemcp.com/#waitlist, or self-host to send today.'
 
-export async function checkout(env: Env, user: User, origin: string) {
+/** Returns a checkout address for this key, or throws an error that says why there is none. */
+export async function checkout(
+  env: Env,
+  user: User,
+  origin: string,
+): Promise<{ url: string; id?: string }> {
   if (user.access === 'paid')
-    return json({ error: 'This key already has an active subscription.' }, 409)
+    throw new HttpError(409, 'This key already has an active subscription.')
   if (user.access !== 'operator') {
-    if (!selling(env)) return json({ error: billingClosed }, 403)
+    if (!selling(env)) throw new HttpError(403, billingClosed)
     if (user.billing_env !== 'production' || user.mode !== 'live')
-      return json({ error: 'This key only builds previews. Create a new key to subscribe.' }, 409)
+      throw new HttpError(409, 'This key only builds previews. Create a new key to subscribe.')
   }
   if (!env.POLAR_ACCESS_TOKEN) {
-    if (!env.POLAR_CHECKOUT_LINK) return json({ error: 'Checkout not configured' }, 503)
+    if (!env.POLAR_CHECKOUT_LINK) throw new HttpError(503, 'Checkout not configured')
     // Polar copies reference_id to the subscription, which lets the webhook find this account.
     const url = new URL(env.POLAR_CHECKOUT_LINK)
     url.searchParams.set('reference_id', user.id)
-    return json({ url: url.href }, 201)
+    return { url: url.href }
   }
-  if (!env.POLAR_PRODUCT_ID) return json({ error: 'Checkout not configured' }, 503)
+  if (!env.POLAR_PRODUCT_ID) throw new HttpError(503, 'Checkout not configured')
   const api =
     billingEnv(env) === 'production' ? 'https://api.polar.sh' : 'https://sandbox-api.polar.sh'
   const response = await fetch(api + '/v1/checkouts/', {
@@ -65,8 +70,8 @@ export async function checkout(env: Env, user: User, origin: string) {
   })
   const session =
     response.ok && z.object({ url: z.url(), id: z.string() }).safeParse(await response.json())
-  if (!session || !session.success) return json({ error: 'Checkout unavailable' }, 502)
-  return json(session.data, 201)
+  if (!session || !session.success) throw new HttpError(502, 'Checkout unavailable')
+  return session.data
 }
 
 const subscription = z.object({

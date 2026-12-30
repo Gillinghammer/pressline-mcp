@@ -3,7 +3,7 @@ import { admin } from './admin.js'
 import { billingStatus, checkout, selling, webhook } from './billing.js'
 import { HttpError, json, type Env } from './env.js'
 import { findUser, insertKey } from './keys.js'
-import { limitNetwork, readJson } from './limits.js'
+import { limitBurst, limitDaily, readJson } from './limits.js'
 import { kindleEmail, kindleNote, mcp, sender } from './mcp.js'
 import { landing } from './landing.js'
 import { hostedSetup } from './setup.js'
@@ -19,13 +19,14 @@ const visit = z.object({
 })
 
 async function createKey(request: Request, env: Env, origin: string) {
-  await limitNetwork(request, env, 'keys', 5)
+  await limitBurst(request, env, 'keys')
   const body = z
     .strictObject({
       kindle_email: kindleEmail,
       mode: z.enum(['test', 'live']).default('live'),
     })
     .parse(await readJson(request))
+  await limitDaily(request, env, 'keys', 10)
   const { kindle_email } = body
   const open = selling(env)
   // Until real billing opens, every public key is a permanent preview key.
@@ -48,10 +49,11 @@ async function createKey(request: Request, env: Env, origin: string) {
 }
 
 async function joinWaitlist(request: Request, env: Env) {
-  await limitNetwork(request, env, 'waitlist', 5)
+  await limitBurst(request, env, 'waitlist')
   const { email } = z
     .strictObject({ email: z.email().max(254).toLowerCase() })
     .parse(await readJson(request))
+  await limitDaily(request, env, 'waitlist', 10)
   await env.DB.prepare('INSERT OR IGNORE INTO waitlist(email) VALUES(?)').bind(email).run()
   // The reply is the same for a new and a known address.
   return json({ ok: true })
@@ -74,15 +76,19 @@ async function route(request: Request, env: Env) {
   switch (route) {
     case 'GET /':
       return landing(origin, sender(env), selling(env), env.X_PIXEL_ID)
-    case 'GET /api/health':
-      return json({ ok: true, service: 'pressline-mcp', billing: billingStatus(env) })
+    case 'GET /api/health': {
+      // Keys, limits and sends all need the hash secret, so report a deployment without it.
+      const ok = !!env.HASH_SECRET
+      return json({ ok, service: 'pressline-mcp', billing: billingStatus(env) }, ok ? 200 : 503)
+    }
     case 'POST /api/keys':
       return createKey(request, env, origin)
     case 'POST /api/waitlist':
       return joinWaitlist(request, env)
     case 'POST /api/track': {
-      await limitNetwork(request, env, 'track', 50)
+      await limitBurst(request, env, 'track')
       const v = visit.parse(await readJson(request))
+      await limitDaily(request, env, 'track', 100)
       await env.DB.prepare(
         `INSERT INTO utm_visits(utm_source,utm_medium,utm_campaign,utm_content,utm_term,ref)
         VALUES(?,?,?,?,?,?)`,
@@ -112,7 +118,9 @@ async function route(request: Request, env: Env) {
       const burst = await env.RATE_KEY?.limit({ key: user.id })
       if (burst && !burst.success)
         throw new HttpError(429, 'Too many requests for this key. Try again in a minute.')
-      return pathname === '/mcp' ? mcp(request, user, env) : checkout(env, user, origin)
+      return pathname === '/mcp'
+        ? mcp(request, user, env)
+        : json(await checkout(env, user, origin), 201)
     }
     default:
       return json({ error: 'Not found' }, 404)

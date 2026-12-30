@@ -200,7 +200,7 @@ it('never lets a test payment send email, for new or existing keys, before or af
 })
 
 it('opens real billing from configuration alone and refuses sandbox settings', async () => {
-  const { db, env, request, issue, polar, live } = fixture()
+  const { db, env, request, issue, call, polar, live } = fixture()
   const billing = async () => (await (await request('/api/health')).json()).billing
   expect(await billing()).toBe('test')
   env.POLAR_ENV = 'production'
@@ -222,6 +222,11 @@ it('opens real billing from configuration alone and refuses sandbox settings', a
   const { url } = await (await request('/api/checkout', {}, key)).json()
   expect(url).toMatch(/^https:\/\/buy\.polar\.sh\/polar_cl_x\?reference_id=/)
   expect((await request('/api/checkout', {}, await issue('test'))).status).toBe(409)
+  expect(await call(key, 'configure', { start_checkout: true })).toMatchObject({
+    checkout_url: url,
+  })
+  delete env.HASH_SECRET
+  expect((await request('/api/health')).status).toBe(503)
   db.close()
 })
 
@@ -318,7 +323,6 @@ it('limits sends per key, per recipient across accounts and for the whole servic
   expect(send).toHaveBeenCalledTimes(40)
   expect((await call(await paid(), 'send_file', pdf)).content[0].text).toContain('across all keys')
   env.DAILY_SEND_LIMIT = '0'
-  vi.spyOn(console, 'error').mockImplementationOnce(() => {})
   expect((await call(await operator(), 'send_file', pdf)).content[0].text).toContain('for today')
   expect(send).toHaveBeenCalledTimes(40)
   db.close()
@@ -334,8 +338,8 @@ it('limits previews per key and network, key creation, and request size', async 
     counts.push(built)
   }
   expect(counts).toEqual([30, 30, 0])
-  await issue()
-  await issue()
+  expect((await request('/api/keys', { kindle_email: 'me@kindle' })).status).toBe(400)
+  for (let i = 0; i < 7; i++) await issue()
   const blocked = await request('/api/keys', { kindle_email: 'reader@kindle.com' })
   expect(blocked.status).toBe(429)
   const elsewhere = { 'CF-Connecting-IP': '2001:db8::1' }
