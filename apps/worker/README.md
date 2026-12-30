@@ -53,9 +53,11 @@ Without the `EMAIL` binding, the Worker falls back to AgentMail (`AGENTMAIL_API_
 
 Until you do this, the site shows a waitlist and nobody can pay.
 
+First get your Polar organization approved. In the production dashboard, open **Finance → Account**, finish the checklist and choose **Submit for review**. Until Polar approves it, the checkout page says "Payments are currently unavailable" and its button is disabled. `/api/health` cannot see this, so do not go past step 4 until a new visit to the Checkout Link shows a working button.
+
 1. In Polar production, create a $5 a month product and copy its ID.
 2. Create a Checkout Link for that product only. Set its success URL to `https://presslinemcp.com/?checkout=success&checkout_id={CHECKOUT_ID}`. Do not add a free trial unless you want trial accounts to send.
-3. Add a webhook to `https://presslinemcp.com/api/webhooks/polar` in Raw format. Select every `subscription.*` event. Copy its secret.
+3. Add a webhook to `https://presslinemcp.com/api/webhooks/polar` in Raw format. Select API version `2026-10` and every `subscription.*` event. Copy its `whsec_` secret as it is. Polar shows it only once.
 4. Set the two production secrets. Leave the `POLAR_SANDBOX_` settings as they are.
 
    ```sh
@@ -63,7 +65,7 @@ Until you do this, the site shows a waitlist and nobody can pay.
    npx wrangler secret put POLAR_LIVE_WEBHOOK_SECRET
    ```
 
-5. In `wrangler.toml`, set `POLAR_ENV = "production"` and `POLAR_LIVE_PRODUCT_ID` to the new ID. Then run `npm run deploy`.
+5. In `wrangler.toml`, set `POLAR_ENV = "production"` and `POLAR_LIVE_PRODUCT_ID` to the new ID. Then run `npm run build && npm run deploy -w @pressline/worker` at the repository root.
 6. Run `curl https://presslinemcp.com/api/health`. It should say `"billing":"live"`. If it says `misconfigured`, a setting is missing or still belongs to the sandbox. The site keeps the waitlist up until that is fixed.
 7. Buy one subscription with a real card. Check that `configure` reports `"access":"paid"`. Then revoke the subscription in Polar and refund it.
 
