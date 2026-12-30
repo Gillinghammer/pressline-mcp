@@ -195,7 +195,14 @@ type Sent = { filename: string; size: number; provider: string; messageId?: stri
 async function checkoutLink(env: Env, user: User, plan: 'month' | 'year') {
   const url = await checkout(env, user, plan)
   await note(env, user.id, 'checkout')
-  return url
+  // Replaces the usual next step, which would offer a second link.
+  return {
+    checkout_url: url,
+    setup_next_step:
+      user.access === 'operator'
+        ? 'This is a test checkout. It does not change what this key can send.'
+        : 'Share this link. When the reader says they have paid, call check_setup. The payment went through when subscribed is true. It can take a minute, so if it is false, wait and check again. Do not give them a second link.',
+  }
 }
 
 async function execute(
@@ -213,11 +220,7 @@ async function execute(
   if (name === 'setup_kindle') return setupKindle(env, user, args, sender(env))
   if (name === 'start_checkout') {
     const { plan } = checkoutInput.parse(args)
-    return {
-      checkout_url: await checkoutLink(env, user, plan),
-      setup_next_step:
-        'Share this link. When the reader says they have paid, call check_setup. The payment went through when subscribed is true. It can take a minute, so if it is false, wait and check again. Do not give them a second link.',
-    }
+    return checkoutLink(env, user, plan)
   }
   if (['add_feed', 'remove_feed', 'list_feeds', 'set_digest_schedule'].includes(name)) {
     if (name === 'add_feed' && !(await take(env, 'feed', user.id, 30, DAY)))
@@ -275,10 +278,7 @@ async function execute(
       )
     }
     const verified = await isVerified(env, user.id, recipient)
-    let checkoutUrl: string | undefined
-    if (input.start_checkout) {
-      checkoutUrl = await checkoutLink(env, user, input.plan)
-    }
+    const link = input.start_checkout ? await checkoutLink(env, user, input.plan) : undefined
     const address = sender(env)
     let verification: string | undefined
     if (input.send_verification_code && !verified) {
@@ -297,7 +297,7 @@ async function execute(
     return {
       kindle_email: recipient,
       kindle_verified: verified,
-      checkout_url: checkoutUrl,
+      ...link,
       verification,
       note: kindleNote(recipient),
       mode: user.mode,
