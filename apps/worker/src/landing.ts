@@ -105,10 +105,7 @@ function html(options: LandingOptions, nonce: string) {
   return `<!doctype html>
 <html lang="en">
 <head>
-${head('Pressline: send articles from your AI agent to your Kindle', description)}
-<meta property="og:title" content="Pressline">
-<meta property="og:description" content="${description}">
-<meta property="og:type" content="website">
+${head('/', 'Pressline: send articles from your AI agent to your Kindle', description)}
 <style>${css}
 /* The stylesheet below ships inside every EPUB. */
 .book {

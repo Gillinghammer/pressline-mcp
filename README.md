@@ -276,7 +276,7 @@ Create an inbox in [AgentMail](https://agentmail.to). The inbox ID is its email 
 packages/core        Article extraction, EPUB builder, image conversion, mail APIs
 packages/mcp-stdio   Self-hosted MCP server
 apps/worker          Hosted MCP server, API, billing webhook and landing page
-scripts              EPUB validation and the landing page specimen
+scripts              EPUB validation, the landing page specimen and the share image
 ```
 
 | Command              | What it does                                                                                                           |
@@ -287,6 +287,7 @@ scripts              EPUB validation and the landing page specimen
 | `npm run check:epub` | Builds three sample books and validates them. Needs [EPUBCheck](https://www.w3.org/publishing/epubcheck/) on your PATH |
 | `npm run admin`      | Operator commands for the hosted service. See the [Worker guide](apps/worker/README.md#operator-commands)              |
 | `npm run specimen`   | Rebuilds the landing page specimen. Run it after changing EPUB layout or styles                                        |
+| `npm run share-card` | Redraws the share image from `scripts/share-card/card.html`. Needs `chrome-headless-shell`                             |
 
 To run the Worker locally:
 

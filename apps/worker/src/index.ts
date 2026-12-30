@@ -101,12 +101,14 @@ async function route(request: Request, env: Env) {
     }
     case 'GET /privacy':
       return textPage(
+        pathname,
         'Privacy policy',
         'What Pressline stores about you, why, and how to have it removed.',
         privacy(sender(env)),
       )
     case 'GET /terms':
       return textPage(
+        pathname,
         'Terms of service',
         'The rules for using the hosted Pressline server and website.',
         terms(selling(env)),
