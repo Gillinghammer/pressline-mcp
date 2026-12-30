@@ -611,6 +611,9 @@ it('keeps the public copy plain, gray and true to the prices', async () => {
     expect(page).toMatch(/<meta name="description" content="[^"]*Substacks[^"]*every morning/)
     const text = page.slice(page.indexOf('<main')).replace(/<script.*?<\/script>/gs, '')
     expect(text).toContain('$5 a month or $50 a year')
+    expect(page.slice(page.indexOf('id="pricing"'), page.indexOf('id="questions"'))).toContain(
+      'Prefer to run it yourself? <a href="https://github.com/Gillinghammer/pressline-mcp">Get Pressline free on GitHub</a>',
+    )
     expect(text.includes('Billing opens soon')).toBe(billing === 'closed')
     // Only test books are mailed until billing opens, so the page has to say so.
     expect(text.includes('Sending is not open yet')).toBe(billing === 'closed')

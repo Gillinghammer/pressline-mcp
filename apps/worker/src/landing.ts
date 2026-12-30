@@ -138,6 +138,7 @@ const pricing = ({ open }: LandingOptions) => `<section class="wrap sec" id="pri
 </div>
 ${open ? '' : waitlist}
 </div>
+<p class="fine after">Prefer to run it yourself? <a href="${repo}">Get Pressline free on GitHub</a></p>
 </section>`
 
 const questions = `<section class="wrap sec" id="questions">
