@@ -158,4 +158,5 @@ pre{padding:1rem;font:400 .875rem/1.65 var(--mono);white-space:pre-wrap;overflow
   .btn.solid:hover{background:var(--ground);color:var(--ink)}
   .turn button:not([aria-disabled=true]):hover{background:var(--ink);color:var(--ground)}
 }
+#self-host{margin-top:.75rem}
 `
