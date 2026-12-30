@@ -1,11 +1,18 @@
 import { z } from 'zod'
 import { admin } from './admin.js'
 import { note, track, visitId } from './attribution.js'
-import { billingStatus, checkout, checkoutStatus, selling, webhook } from './billing.js'
+import {
+  billingStatus,
+  checkout,
+  checkoutPlan,
+  checkoutStatus,
+  selling,
+  webhook,
+} from './billing.js'
 import { HttpError, json, type Env } from './env.js'
 import { findUser, insertKey } from './keys.js'
-import { limitBurst, limitDaily, readJson } from './limits.js'
-import { kindleEmail, kindleNote, mcp, sender } from './mcp.js'
+import { limitBurst, limitDaily, readJson, readText, bodyLimit } from './limits.js'
+import { kindleEmail, kindleNote, mcp, runScheduled, sender } from './mcp.js'
 import { landing } from './landing.js'
 import { privacy, terms } from './legal.js'
 import { cleanId, pixelFrame, textPage } from './page.js'
@@ -71,10 +78,15 @@ async function joinWaitlist(request: Request, env: Env) {
   return json({ ok: true })
 }
 
+// Claude's guide to connectors warns that a strict Origin check can turn its own requests away. Only
+// /mcp lets these through, and it still needs a key.
+const claude = /^https:\/\/(?:[\w-]+\.)*(?:claude\.ai|claude\.com|anthropic\.com)$/
+
 async function route(request: Request, env: Env) {
   const { origin, hostname, pathname, search } = new URL(request.url)
   const source = request.headers.get('Origin')
-  if (source && source !== origin) return json({ error: 'Origin not allowed' }, 403)
+  if (source && source !== origin && !(pathname === '/mcp' && claude.test(source)))
+    return json({ error: 'Origin not allowed' }, 403)
   // Link checkers probe with HEAD. The runtime drops the body.
   const method = request.method === 'HEAD' ? 'GET' : request.method
   if (
@@ -127,7 +139,7 @@ async function route(request: Request, env: Env) {
       return joinWaitlist(request, env)
     case 'POST /api/track':
       return track(request, env)
-    case 'POST /api/webhooks/polar':
+    case 'POST /api/webhooks/stripe':
       return webhook(request, env)
     case 'POST /api/checkout':
     case 'GET /mcp':
@@ -142,7 +154,9 @@ async function route(request: Request, env: Env) {
       if (burst && !burst.success)
         throw new HttpError(429, 'Too many requests for this key. Try again in a minute.')
       if (pathname === '/mcp') return mcp(request, user, env)
-      const url = checkout(env, user)
+      const raw = await readText(request, bodyLimit.small)
+      const { plan } = z.strictObject({ plan: checkoutPlan }).parse(raw ? JSON.parse(raw) : {})
+      const url = await checkout(env, user, plan)
       await note(env, user.id, 'checkout')
       return json({ url }, 201)
     }
@@ -163,7 +177,8 @@ export default {
       return json({ error: 'Unable to complete request' }, 500)
     }
   },
-  async scheduled(_event: unknown, env: Env) {
+  async scheduled(event: { cron: string; scheduledTime: number } | null, env: Env) {
+    if (event?.cron === '0 * * * *') return runScheduled(env, new Date(event.scheduledTime))
     await env.DB.prepare('DELETE FROM counters WHERE expires_ms<?').bind(Date.now()).run()
   },
 }

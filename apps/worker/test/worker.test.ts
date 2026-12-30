@@ -1,10 +1,11 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
-import { Webhook } from 'standardwebhooks'
+import { createHmac } from 'node:crypto'
 import { afterEach, expect, it, vi } from 'vitest'
 import worker from '../src/index.js'
 import type { Env } from '../src/env.js'
-import { buildSpecimen } from '../../../scripts/build-specimen.mjs'
+import { specimen } from '../src/specimen.js'
+import { fingerprint } from '../../../scripts/build-specimen.mjs'
 
 function fixture() {
   const db = new DatabaseSync(':memory:')
@@ -12,9 +13,10 @@ function fixture() {
   for (const name of readdirSync(folder).sort())
     db.exec(readFileSync(new URL(name, folder), 'utf8'))
   const env = {
-    POLAR_SANDBOX_WEBHOOK_SECRET: 'fixture-secret',
-    POLAR_SANDBOX_PRODUCT_ID: 'hosted',
-    POLAR_SANDBOX_CHECKOUT_LINK: 'https://sandbox-api.polar.sh/link',
+    STRIPE_SECRET_KEY: 'sk_test_fixture',
+    STRIPE_WEBHOOK_SECRET: 'fixture-secret',
+    STRIPE_PRICE_MONTHLY: 'price_month',
+    STRIPE_PRICE_YEARLY: 'price_year',
     HASH_SECRET: 'fixture-hash',
     ADMIN_TOKEN: 'fixture-admin',
     TEST_RECIPIENT_ALLOWLIST: 'inbox@agentmail.to',
@@ -62,25 +64,31 @@ function fixture() {
     return result.isError ? result : JSON.parse(result.content[0].text)
   }
   let events = 0
-  const polar = (
-    data: object,
-    type = 'subscription.active',
-    secret = env.POLAR_LIVE_WEBHOOK_SECRET ?? 'fixture-secret',
+  const stripe = (
+    object: object,
+    type = 'customer.subscription.created',
+    options: { secret?: string; created?: number; timestamp?: number; livemode?: boolean } = {},
   ) => {
-    const now = new Date()
-    const id = 'event-' + ++events
-    const event = { type, timestamp: new Date(now.getTime() + events).toISOString(), data }
-    return request('/api/webhooks/polar', event, '', {
-      'webhook-id': id,
-      'webhook-timestamp': String(Math.floor(now.getTime() / 1000)),
-      'webhook-signature': new Webhook(btoa(secret)).sign(id, now, JSON.stringify(event)),
+    const timestamp = options.timestamp ?? Math.floor(Date.now() / 1000)
+    const event = {
+      type,
+      created: options.created ?? timestamp + ++events,
+      livemode: options.livemode ?? env.STRIPE_ENV === 'production',
+      data: { object },
+    }
+    const signature = createHmac('sha256', options.secret ?? env.STRIPE_WEBHOOK_SECRET!)
+      .update(timestamp + '.' + JSON.stringify(event))
+      .digest('hex')
+    return request('/api/webhooks/stripe', event, '', {
+      'Stripe-Signature': 't=' + timestamp + ',v1=' + '0'.repeat(64) + ',v1=' + signature,
     })
   }
   const live = () => {
-    env.POLAR_ENV = 'production'
-    env.POLAR_LIVE_PRODUCT_ID = 'real-product'
-    env.POLAR_LIVE_WEBHOOK_SECRET = 'real-secret'
-    env.POLAR_LIVE_CHECKOUT_LINK = 'https://buy.polar.sh/polar_cl_x'
+    env.STRIPE_ENV = 'production'
+    env.STRIPE_SECRET_KEY = 'sk_live_fixture'
+    env.STRIPE_WEBHOOK_SECRET = 'live-fixture'
+    env.STRIPE_PRICE_MONTHLY = 'price_month'
+    env.STRIPE_PRICE_YEARLY = 'price_year'
   }
   const lastUser = () => String(db.prepare('SELECT id FROM users ORDER BY rowid DESC').get()?.id)
   // A subscribed key with a verified Kindle, made the way production makes one.
@@ -88,9 +96,9 @@ function fixture() {
     live()
     const key = await issue('live')
     const user_id = lastUser()
-    await polar({
-      id: 'sub-' + user_id,
-      product_id: 'real-product',
+    await stripe({
+      id: 'sub_' + user_id.replaceAll('-', ''),
+      items: { data: [{ price: { id: 'price_year' } }] },
       status: 'active',
       metadata: { user_id },
     })
@@ -105,7 +113,7 @@ function fixture() {
     expect(response.status).toBe(201)
     return (await response.json()).api_key
   }
-  return { db, env, request, issue, call, polar, live, paid, operator, lastUser }
+  return { db, env, request, issue, call, stripe, live, paid, operator, lastUser }
 }
 
 const pdf = { filename: 'read.pdf', base64_content: btoa('%PDF-test') }
@@ -129,7 +137,15 @@ it('authenticates MCP requests, advertises hosted tool schemas, and isolates his
   const tools = (
     await (await request('/mcp', { jsonrpc: '2.0', id: 0, method: 'tools/list' }, key)).json()
   ).result.tools
-  expect(tools).toHaveLength(6)
+  expect(tools.map((tool: { name: string }) => tool.name)).toEqual(
+    expect.arrayContaining([
+      'add_feed',
+      'remove_feed',
+      'list_feeds',
+      'set_digest_schedule',
+      'send_digest_now',
+    ]),
+  )
   expect(JSON.stringify(tools)).not.toMatch(/file_path|save_path/)
   expect(
     await call(key, 'send_article', { title: 'Story', content: '## A section' }),
@@ -144,7 +160,7 @@ it('authenticates MCP requests, advertises hosted tool schemas, and isolates his
 })
 
 it('never lets a test payment send email, for new or existing keys, before or after the flip', async () => {
-  const { db, env, request, issue, call, polar, live, lastUser } = fixture()
+  const { db, env, request, issue, call, stripe, live, lastUser } = fixture()
   const send = mail()
   env.EMAIL = { send }
   const created = await request('/api/keys', { kindle_email: 'reader@kindle.com', mode: 'live' })
@@ -160,12 +176,12 @@ it('never lets a test payment send email, for new or existing keys, before or af
   db.prepare("UPDATE api_keys SET mode='live' WHERE user_id=?").run(oldUser)
   for (const user_id of [freshUser, oldUser]) {
     const data = {
-      id: 's-' + user_id,
-      product_id: 'hosted',
+      id: 'sub_test' + user_id.replaceAll('-', ''),
+      items: { data: [{ price: { id: 'price_month' } }] },
       status: 'active',
       metadata: { user_id },
     }
-    expect((await polar(data)).status).toBe(200)
+    expect((await stripe(data)).status).toBe(200)
   }
   expect(
     db.prepare("SELECT count(*) n FROM subscriptions WHERE environment='sandbox'").get()?.n,
@@ -188,9 +204,9 @@ it('never lets a test payment send email, for new or existing keys, before or af
   await refused()
   // Even a real subscription event for the account cannot turn a sandbox key into a paid one.
   for (const user_id of [freshUser, oldUser])
-    await polar({
-      id: 'real-' + user_id,
-      product_id: 'real-product',
+    await stripe({
+      id: 'sub_real' + user_id.replaceAll('-', ''),
+      items: { data: [{ price: { id: 'price_year' } }] },
       status: 'active',
       metadata: { user_id },
     })
@@ -200,96 +216,125 @@ it('never lets a test payment send email, for new or existing keys, before or af
 })
 
 it('opens real billing from configuration alone and refuses sandbox settings', async () => {
-  const { db, env, request, issue, call, polar, live } = fixture()
+  const { db, env, request, issue, call, lastUser, live } = fixture()
   const billing = async () => (await (await request('/api/health')).json()).billing
   expect(await billing()).toBe('test')
-  env.POLAR_ENV = 'production'
+  env.STRIPE_ENV = 'production'
   expect(await billing()).toBe('misconfigured')
   live()
   expect(await billing()).toBe('live')
-  // Any sandbox value in a production setting keeps billing closed.
-  env.POLAR_LIVE_PRODUCT_ID = env.POLAR_SANDBOX_PRODUCT_ID
+  env.STRIPE_PRICE_MONTHLY = 'price_1UsOF908WrQYH15ODzr1Jt3s'
   expect(await billing()).toBe('misconfigured')
   live()
-  // Settings from before the split are ignored.
-  Object.assign(env, { POLAR_PRODUCT_ID: 'hosted', POLAR_WEBHOOK_SECRET: 'fixture-secret' })
-  expect(await billing()).toBe('live')
-  env.POLAR_LIVE_WEBHOOK_SECRET = env.POLAR_SANDBOX_WEBHOOK_SECRET
-  expect(await billing()).toBe('misconfigured')
-  live()
-  env.POLAR_LIVE_CHECKOUT_LINK = 'https://sandbox-api.polar.sh/v1/checkout-links/x/redirect'
+  delete env.STRIPE_WEBHOOK_SECRET
   expect(await billing()).toBe('misconfigured')
   expect(await (await request('/')).text()).toContain('id="waitlist"')
-  env.POLAR_LIVE_CHECKOUT_LINK = 'https://buy.polar.sh/polar_cl_x'
-  expect(await billing()).toBe('live')
+  live()
   const page = await (await request('/')).text()
   expect(page).not.toContain('id="waitlist"')
-  expect(page).toContain('Create a key to subscribe')
+  expect(page).toContain('<a class="btn solid" href="#step-1">Get your key</a>')
   const key = await issue('live')
   expect(key).toMatch(/^pl_live_/)
+  const forms: URLSearchParams[] = []
+  vi.stubGlobal('fetch', async (endpoint: string, init: RequestInit) => {
+    expect(endpoint).toBe('https://api.stripe.com/v1/checkout/sessions')
+    expect(init.method).toBe('POST')
+    forms.push(init.body as URLSearchParams)
+    return Response.json({ url: 'https://checkout.stripe.com/example' })
+  })
+  const user = lastUser()
   const { url } = await (await request('/api/checkout', {}, key)).json()
-  expect(url).toMatch(/^https:\/\/buy\.polar\.sh\/polar_cl_x\?reference_id=/)
+  expect(url).toBe('https://checkout.stripe.com/example')
+  expect(Object.fromEntries(forms[0])).toEqual({
+    mode: 'subscription',
+    'line_items[0][price]': 'price_month',
+    'line_items[0][quantity]': '1',
+    client_reference_id: user,
+    'subscription_data[metadata][user_id]': user,
+    success_url: 'https://presslinemcp.com/?checkout=success&checkout_id={CHECKOUT_SESSION_ID}',
+    cancel_url: 'https://presslinemcp.com/',
+  })
+  expect((await request('/api/checkout', { plan: 'week' }, key)).status).toBe(400)
+  expect((await request('/api/checkout', { plan: 'year' }, key)).status).toBe(201)
   expect((await request('/api/checkout', {}, await issue('test'))).status).toBe(409)
-  expect(await call(key, 'configure', { start_checkout: true })).toMatchObject({
+  expect(await call(key, 'configure', { start_checkout: true, plan: 'year' })).toMatchObject({
     checkout_url: url,
   })
+  expect(forms.slice(1).map((form) => form.get('line_items[0][price]'))).toEqual([
+    'price_year',
+    'price_year',
+  ])
   delete env.HASH_SECRET
   expect((await request('/api/health')).status).toBe(503)
   db.close()
 })
 
-it('links checkout to the authenticated user and rejects forged or stale subscription changes', async () => {
-  const { db, live, issue, request, call, lastUser } = fixture()
+it('rejects invalid signatures, test events, unrelated prices and stale subscription changes', async () => {
+  const { db, live, issue, stripe, call, lastUser, request } = fixture()
   live()
   const key = await issue('live')
-  const user = lastUser()
-  const { url } = await (await request('/api/checkout', {}, key)).json()
-  expect(new URL(url).searchParams.get('reference_id')).toBe(user)
-  const send = async (status: string, time: number, secret = 'real-secret') => {
-    const data = {
-      type: 'subscription.updated',
-      timestamp: new Date(time).toISOString(),
-      data: {
-        id: 'subscription',
-        product_id: 'real-product',
-        metadata: { reference_id: user },
-        status,
-      },
-    }
-    const now = new Date()
-    return request('/api/webhooks/polar', data, '', {
-      'webhook-id': 'id-' + time,
-      'webhook-timestamp': String(Math.floor(now.getTime() / 1000)),
-      'webhook-signature': new Webhook(btoa(secret)).sign('id-' + time, now, JSON.stringify(data)),
-    })
+  const access = async () => (await call(key, 'configure')).access
+  const sub = {
+    id: 'sub_example',
+    status: 'active',
+    metadata: { user_id: lastUser() },
+    items: { data: [{ price: { id: 'price_year' } }] },
   }
-  expect((await send('active', 1, 'wrong')).status).toBe(403)
-  expect((await send('active', 2)).status).toBe(200)
-  expect(await call(key, 'configure')).toMatchObject({ access: 'paid' })
+  expect((await stripe(sub, undefined, { secret: 'wrong' })).status).toBe(403)
+  expect(
+    (await stripe(sub, undefined, { timestamp: Math.floor(Date.now() / 1000) - 301 })).status,
+  ).toBe(403)
+  await stripe(sub, undefined, { livemode: false })
+  await stripe({ ...sub, items: { data: [{ price: { id: 'price_other' } }] } })
+  expect(await access()).toBe('preview')
+  expect((await stripe(sub, undefined, { created: 10 })).status).toBe(200)
+  expect(await access()).toBe('paid')
   expect((await request('/api/checkout', {}, key)).status).toBe(409)
-  expect((await send('canceled', 3)).status).toBe(200)
-  expect((await send('active', 2)).status).toBe(200)
+  await stripe({ ...sub, status: 'past_due' }, 'customer.subscription.updated', { created: 11 })
+  expect(await access()).toBe('preview')
+  await stripe({ ...sub, status: 'trialing' }, 'customer.subscription.updated', { created: 12 })
+  expect(await access()).toBe('paid')
+  await stripe(sub, 'customer.subscription.deleted', { created: 12 })
+  await stripe(sub, 'customer.subscription.updated', { created: 11 })
+  expect(await access()).toBe('preview')
+  db.close()
+})
+
+it('processes cancellations when signups close, even if subscription metadata was cleared', async () => {
+  const { db, env, paid, stripe, call, lastUser } = fixture()
+  const key = await paid()
+  expect(await call(key, 'configure')).toMatchObject({ access: 'paid' })
+  env.STRIPE_ENV = 'test'
+  const sub = {
+    id: 'sub_' + lastUser().replaceAll('-', ''),
+    status: 'canceled',
+    items: { data: [{ price: { id: 'price_year' } }] },
+  }
+  await stripe(sub, 'customer.subscription.deleted', { livemode: true })
   expect(await call(key, 'configure')).toMatchObject({ access: 'preview' })
   db.close()
 })
 
-it('keeps paid subscriptions right while signups are closed and never trusts a sandbox signature', async () => {
-  const { db, env, call, issue, live, polar, lastUser } = fixture()
+it('checks subscription status for paid and failed invoices', async () => {
+  const { db, live, issue, stripe, call, lastUser } = fixture()
   live()
   const key = await issue('live')
-  const user_id = lastUser()
-  const event = { product_id: 'real-product', metadata: { user_id } }
-  const access = async () => (await call(key, 'configure')).access
-  // A production product ID signed with the sandbox secret is still a sandbox event.
-  const forged = { ...event, id: 'forged', status: 'active' }
-  await polar(forged, 'subscription.active', 'fixture-secret')
-  await polar({ ...forged, product_id: 'hosted' }, 'subscription.active', 'fixture-secret')
-  expect(await access()).toBe('preview')
-  env.POLAR_ENV = 'sandbox'
-  await polar({ ...event, id: 'paid', status: 'active' })
-  expect(await access()).toBe('paid')
-  await polar({ ...event, id: 'paid', status: 'canceled' }, 'subscription.revoked')
-  expect(await access()).toBe('preview')
+  const sub = {
+    id: 'sub_invoice',
+    livemode: true,
+    status: 'active',
+    metadata: { user_id: lastUser() },
+    items: { data: [{ price: { id: 'price_month' } }] },
+  }
+  vi.stubGlobal('fetch', async (path: string) => {
+    expect(path).toBe('https://api.stripe.com/v1/subscriptions/sub_invoice')
+    return Response.json(sub)
+  })
+  await stripe({ parent: { subscription_details: { subscription: sub.id } } }, 'invoice.paid')
+  expect(await call(key, 'configure')).toMatchObject({ access: 'paid' })
+  sub.status = 'past_due'
+  await stripe({ subscription: sub.id }, 'invoice.payment_failed')
+  expect(await call(key, 'configure')).toMatchObject({ access: 'preview' })
   db.close()
 })
 
@@ -413,8 +458,9 @@ it('keeps operator keys private and limited to test inboxes', async () => {
   const stranger = { kindle_email: 'reader@kindle.com' }
   expect((await request('/api/admin/operator-keys', stranger, 'fixture-admin')).status).toBe(400)
   const key = await operator()
+  vi.stubGlobal('fetch', async () => Response.json({ url: 'https://checkout.stripe.com/test' }))
   const { url } = await (await request('/api/checkout', {}, key)).json()
-  expect(url).toContain('https://sandbox-api.polar.sh/link?reference_id=')
+  expect(url).toBe('https://checkout.stripe.com/test')
   expect(await call(key, 'send_file', pdf)).toMatchObject({ provider: 'cloudflare' })
   expect(send.mock.lastCall![0].to).toBe('inbox@agentmail.to')
   await call(key, 'configure', { kindle_email: 'reader@kindle.com' })
@@ -493,7 +539,7 @@ it('negotiates MCP over JSON, tracks visits and previews all document types', as
 })
 
 it('links a campaign visit to the key, checkout, purchase and first send', async () => {
-  const { db, env, request, call, polar, live, operator, lastUser } = fixture()
+  const { db, env, request, call, stripe, live, operator, lastUser } = fixture()
   env.EMAIL = { send: mail() }
   const visit = async (campaign: string, twclid?: string) => {
     const tags = { utm_source: 'x', utm_campaign: campaign, twclid }
@@ -507,26 +553,41 @@ it('links a campaign visit to the key, checkout, purchase and first send', async
   await request('/api/waitlist', { email: 'a@example.org', visit_id: spring })
   // A test payment on a key from the same campaign is not a purchase.
   await create(spring)
-  const pay = (id: string, product_id: string) => {
-    const checkout_id = '7b0f6f6e-3f5c-4a53-9f0a-1c2d3e4f5a6b'
-    const data = {
+  const pay = async (id: string) => {
+    const livemode = env.STRIPE_ENV === 'production'
+    const user_id = lastUser()
+    const sub = {
       id,
-      product_id,
+      livemode,
       status: 'active',
-      checkout_id,
-      metadata: { user_id: lastUser() },
+      metadata: { user_id },
+      items: { data: [{ price: { id: 'price_month' } }] },
     }
-    return polar(data)
+    vi.stubGlobal('fetch', async (path: string) =>
+      path.endsWith('checkout/sessions')
+        ? Response.json({ url: 'https://checkout.stripe.com/example' })
+        : Response.json(sub),
+    )
+    await stripe(sub)
+    return stripe(
+      {
+        id: livemode ? 'cs_live_abc' : 'cs_test_abc',
+        client_reference_id: user_id,
+        mode: 'subscription',
+        subscription: id,
+      },
+      'checkout.session.completed',
+    )
   }
-  await pay('sandbox-sub', 'hosted')
-  const status = '/api/checkout/status?checkout_id=7b0f6f6e-3f5c-4a53-9f0a-1c2d3e4f5a6b'
+  await pay('sub_sandbox')
+  const status = '/api/checkout/status?checkout_id=cs_test_abc'
   expect(await (await request(status)).json()).toEqual({ active: true, test: true })
   expect((await request('/api/checkout/status?checkout_id=x')).status).toBe(400)
   live()
   const key = await create(spring)
   await request('/api/checkout', {}, key)
-  await pay('real-sub', 'real-product')
-  await pay('real-sub', 'real-product')
+  await pay('sub_real')
+  await pay('sub_real')
   db.prepare(
     "INSERT INTO recipients(user_id,email,verified_at) VALUES(?,'reader@kindle.com','now')",
   ).run(lastUser())
@@ -576,7 +637,12 @@ it('publishes privacy and terms pages that match the billing state', async () =>
     const page = await response.text()
     expect(page).toContain('mailto:hello@presslinemcp.com')
     expect(page).toContain('Colin Gillingham')
-    expect(page).not.toMatch(/\u2014|undefined|gmail/)
+    // The seller of the hosted service. Stripe takes the payments.
+    expect(page.slice(page.indexOf('<main'), page.indexOf('</main>'))).toContain(
+      'PhoneScreen AI LLC',
+    )
+    expect(page).toContain('Stripe')
+    expect(page).not.toMatch(/\u2014|undefined|gmail|Polar/)
     expect(response.headers.get('Content-Security-Policy')).not.toContain('ads-twitter')
   }
   expect(await (await request('/terms')).text()).toContain('Billing is not open yet')
@@ -624,6 +690,96 @@ it('gives every public page a link preview with a real image', async () => {
   db.close()
 })
 
+it('keeps the public copy plain, gray and true to the prices', async () => {
+  const { db, request, live } = fixture()
+  for (const billing of ['closed', 'open']) {
+    if (billing === 'open') live()
+    const page = await (await request('/')).text()
+    expect(page).toMatch(/<meta name="description" content="[^"]*Substacks[^"]*every morning/)
+    const text = page.slice(page.indexOf('<main')).replace(/<script.*?<\/script>/gs, '')
+    for (const claim of ['$5 a month or $50 a year', '17%', 'Substacks', 'every morning'])
+      expect(text).toContain(claim)
+    expect(text.includes('Billing opens soon')).toBe(billing === 'closed')
+    // Nothing is mailed for a key made today, so the page may not promise a paper yet.
+    expect(text).toContain('Your daily Kindle newspaper')
+    expect(text.includes('Daily papers start when sending opens')).toBe(billing === 'closed')
+    // Technical words belong in the developers section. Addresses to copy are left out here.
+    const main = text.slice(0, text.indexOf('id="developers"')).replace(/<code.*?<\/code>/gs, '')
+    const words = main.replace(/<[^>]*>/g, ' ')
+    expect(words).toContain('Set it up')
+    expect(words).not.toMatch(/\b(MCP|endpoint|server|remote|EPUB|JSON|self-host\w*|config\w*)\b/i)
+  }
+  for (const path of ['/', '/privacy', '/terms']) {
+    const page = await (await request(path)).text()
+    expect(page).toContain('Pressline is a PhoneScreen AI LLC company.')
+    // The privacy policy names the companies that handle personal data. No other page says who hosts us.
+    if (path !== '/privacy') expect(page).not.toMatch(/Cloudflare|Workers|\bD1\b/)
+    expect(page).not.toContain('ChatGPT')
+    const colors = [...page.matchAll(/(?:#|%23)([0-9a-f]{6}|[0-9a-f]{3})\b/gi)]
+    expect(colors.length).toBeGreaterThan(5)
+    for (const [, color] of colors) expect(color).toMatch(/^(.)\1\1$|^(..)\2\2$/)
+  }
+  db.close()
+})
+
+it('offers the plans that checkout takes, and only while billing is open', async () => {
+  const { db, request, issue, live } = fixture()
+  const plans = async () => {
+    const page = await (await request('/')).text()
+    return [...page.matchAll(/name="plan" value="(\w+)" data-price="([^"]+)"/g)].map((m) =>
+      m.slice(1),
+    )
+  }
+  expect(await plans()).toEqual([])
+  live()
+  const offered = await plans()
+  expect(offered).toEqual([
+    ['month', '$5 a month'],
+    ['year', '$50 a year'],
+  ])
+  // Checkout charges by the month when no plan arrives, so the page has to send the choice.
+  expect(await (await request('/')).text()).toContain('body: JSON.stringify({ plan })')
+  const prices: (string | null)[] = []
+  vi.stubGlobal('fetch', async (_: string, init: RequestInit) => {
+    prices.push((init.body as URLSearchParams).get('line_items[0][price]'))
+    return Response.json({ url: 'https://checkout.stripe.com/example' })
+  })
+  const key = await issue('live')
+  for (const [plan] of offered)
+    expect((await request('/api/checkout', { plan }, key)).status).toBe(201)
+  expect(prices).toEqual(['price_month', 'price_year'])
+  db.close()
+})
+
+it('shows a newspaper cover in the grays of an e-ink screen', async () => {
+  const { db, request } = fixture()
+  const page = await (await request('/')).text()
+  expect(page).toMatch(/src="\/newspaper\.png" width="720" height="960"[^>]* alt="[^"]{40,}"/)
+  const png = readFileSync(new URL('../public/newspaper.png', import.meta.url))
+  expect([png.readUInt32BE(16), png.readUInt32BE(20), png[24], png[25]]).toEqual([720, 960, 4, 0])
+  db.close()
+})
+
+it('lets Claude reach /mcp with a key and turns other sites away', async () => {
+  const { db, issue, request } = fixture()
+  const key = await issue()
+  const list = { jsonrpc: '2.0', id: 1, method: 'tools/list' }
+  const from = async (Origin: string, path = '/mcp', body: object = list, auth = key) =>
+    (await request(path, body, auth, { Origin })).status
+  for (const origin of ['https://claude.ai', 'https://www.claude.com', 'https://api.anthropic.com'])
+    expect(await from(origin)).toBe(200)
+  for (const origin of [
+    'https://claude.ai.example.org',
+    'https://notclaude.ai',
+    'http://claude.ai',
+  ])
+    expect(await from(origin)).toBe(403)
+  expect(await from('https://claude.ai', '/mcp', list, '')).toBe(401)
+  const form = { kindle_email: 'reader@kindle.com' }
+  expect(await from('https://claude.ai', '/api/keys', form)).toBe(403)
+  db.close()
+})
+
 it('serves the landing page with a nonce policy and loads the X tag only when configured', async () => {
   const { db, env, request } = fixture()
   const response = await request('/')
@@ -634,6 +790,7 @@ it('serves the landing page with a nonce policy and loads the X tag only when co
   expect(page.slice(0, page.indexOf('</head>'))).toContain(pulse)
   expect(policy).toMatch(/script-src [^;]*https:\/\/pulse\.gillingh\.am\/p\.js/)
   expect(policy).toMatch(/connect-src [^;]*https:\/\/pulse\.gillingh\.am/)
+  expect(policy).toContain("img-src 'self' data:;")
   for (const [tag] of page.matchAll(/<script[^>]*>/g))
     if (tag !== pulse) expect(tag).toContain(nonce)
   expect(page).toContain('Billing opens soon')
@@ -661,8 +818,20 @@ it('serves the landing page with a nonce policy and loads the X tag only when co
 
 it('keeps the landing page specimen in step with the EPUB builder', async () => {
   // Run `npm run specimen` if this fails.
-  const path = new URL('../src/specimen.ts', import.meta.url)
-  expect(readFileSync(path, 'utf8')).toBe(await buildSpecimen())
+  expect(specimen.built).toBe(await fingerprint())
+  const { db, request } = fixture()
+  const page = await (await request('/')).text()
+  expect(page).toContain(`href="${specimen.post}"`)
+  const folder = new URL('../public/specimen/', import.meta.url)
+  const names = specimen.pages.map((_, i) => `${i + 1}.png`)
+  expect(new Set(readdirSync(folder))).toEqual(new Set(names))
+  specimen.pages.forEach((alt, i) => {
+    expect(page).toContain(`src="/specimen/${names[i]}" width="728" height="970" alt="${alt}"`)
+    const png = readFileSync(new URL(names[i], folder))
+    // The size, then 4 bits a pixel and color type 0: the 16 grays of an e-ink screen.
+    expect([png.readUInt32BE(16), png.readUInt32BE(20), png[24], png[25]]).toEqual([728, 970, 4, 0])
+  })
+  db.close()
 })
 
 it('tells the agent what went wrong', async () => {
@@ -776,7 +945,7 @@ it('reports the sender and notes addresses that are not Kindles', async () => {
   })
   env.FROM_EMAIL = 'books@example.org'
   expect((await create('reader@kindle.com')).sender).toBe('books@example.org')
-  expect(await (await request('/')).text()).toContain('<code id="sender">books@example.org</code>')
+  expect(await (await request('/')).text()).toContain('<code>books@<wbr>example.org</code>')
   db.close()
 })
 
@@ -793,5 +962,49 @@ it('redirects www pages to the apex domain and leaves API routes alone', async (
   expect((await get('/mcp')).status).toBe(401)
   const page = await worker.fetch(new Request('https://presslinemcp.com/'), env)
   expect(await page.text()).toContain('https://presslinemcp.com/mcp')
+  db.close()
+})
+
+it('schedules only eligible newspapers once and preserves stories on preview or delivery failure', async () => {
+  const { env, call, operator, issue, db } = fixture()
+  const send = mail()
+  env.EMAIL = { send }
+  const reader = await operator()
+  const preview = await issue()
+  vi.stubGlobal(
+    'fetch',
+    async () =>
+      new Response(
+        '<rss><channel><title>News</title><item><title>First story</title><description>Some news today.</description></item></channel></rss>',
+      ),
+  )
+  for (const key of [reader, preview]) {
+    expect(await call(key, 'add_feed', { url: 'https://news.substack.com' })).toMatchObject({
+      feeds: ['https://news.substack.com/feed'],
+    })
+    await call(key, 'set_digest_schedule', { enabled: true, timezone: 'America/New_York' })
+  }
+  expect(await call(reader, 'send_digest_now', { dry_run: true })).toMatchObject({
+    provider: 'dry_run',
+    issue: 1,
+  })
+  send.mockRejectedValueOnce(new Error('test delivery failure'))
+  const logging = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    expect(await call(reader, 'send_digest_now')).toMatchObject({ isError: true })
+  } finally {
+    logging.mockRestore()
+  }
+  expect(await call(reader, 'list_feeds')).toMatchObject({ issue: 0 })
+  const tick = { cron: '0 * * * *', scheduledTime: Date.parse('2026-12-30T11:00:00Z') }
+  await Promise.all([worker.scheduled(tick, env), worker.scheduled(tick, env)])
+  await worker.scheduled(tick, env)
+  expect(send).toHaveBeenCalledTimes(2)
+  expect(await call(reader, 'list_feeds')).toMatchObject({ issue: 1 })
+  expect(await call(preview, 'list_feeds')).toMatchObject({ issue: 0 })
+  expect(await call(reader, 'send_digest_now')).toMatchObject({ message: 'No new stories.' })
+  expect(await call(reader, 'remove_feed', { url: 'https://news.substack.com' })).toMatchObject({
+    feeds: [],
+  })
   db.close()
 })

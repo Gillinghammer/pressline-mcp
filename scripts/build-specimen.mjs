@@ -1,108 +1,180 @@
-// Builds the landing page specimen from a real edition, so the preview always
-// shows what the EPUB builder writes. Run `npm run specimen` after changing it.
-import { prepareSend } from '@pressline/core'
-import { strFromU8, unzipSync } from 'fflate'
-import { writeFile } from 'node:fs/promises'
-import { fileURLToPath } from 'node:url'
+// Draws the Kindle pages at the top of the landing page. A real post goes through the same code as
+// send_url, and a few pages of the finished book become pictures in the 16 grays of an e-ink screen.
+// Run `npm run specimen` after changing EPUB layout or styles. It needs the web and
+// chrome-headless-shell. The book itself is left in dist/examples for a closer look.
+import {
+  buildSingleArticleEpub,
+  extractUrl,
+  markdownToArticle,
+  processImage,
+} from '@pressline/core'
+import { unzipSync, unzlibSync } from 'fflate'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { png } from './png.mjs'
 
-// Drawn in red and green on purpose. The builder converts the paint to gray.
-const figure = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="380" viewBox="0 0 600 380">
-<rect width="600" height="380" fill="white"/>
-<g stroke="#cccccc" stroke-width="1"><line x1="20" y1="60" x2="580" y2="60"/><line x1="20" y1="145" x2="580" y2="145"/><line x1="20" y1="230" x2="580" y2="230"/></g>
-<line x1="20" y1="315" x2="580" y2="315" stroke="#333333" stroke-width="2"/>
-<polyline points="20,290 130,262 240,240 350,170 460,128 560,84" fill="none" stroke="#c0392b" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="20,120 130,150 240,142 350,205 460,236 560,262" fill="none" stroke="#2e7d32" stroke-width="7" stroke-dasharray="4 14" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="560" y="62" text-anchor="end" font-family="sans-serif" font-size="25" fill="#c0392b">Drawn in red</text>
-<text x="560" y="300" text-anchor="end" font-family="sans-serif" font-size="25" fill="#2e7d32">Drawn in green</text>
-<text x="20" y="355" font-family="sans-serif" font-size="22" fill="#333333">Week 1</text>
-<text x="580" y="355" text-anchor="end" font-family="sans-serif" font-size="22" fill="#333333">Week 6</text>
-</svg>`
+const post = 'https://waitbutwhy.com/2015/01/artificial-intelligence-revolution-1.html'
+// The size of the screen in CSS pixels. Pictures are saved at twice that for sharp displays.
+const [width, height] = [364, 485]
 
-const edition = {
-  title: 'Reading in Grayscale',
-  subtitle: 'A specimen edition',
-  issue_label: 'December 2026',
-  items: [
-    {
-      title: 'Two colors, one gray',
-      source: 'Charts',
-      author: 'Pressline',
-      format: 'html',
-      content: `<p>A chart that works on a laptop can fail on a Kindle. Most Kindles show gray, and the conversion only keeps brightness.</p>
-<h2>Where the difference goes</h2>
-<p>Take a brick red and a leaf green of similar brightness. On a scale from 0 to 255, the red in the figure below converts to 96. The green converts to 93. A reader has no chance of telling them apart by shade.</p>
-<figure><img src="https://specimen.example.org/lines.svg" alt="Line chart with one solid rising line and one dotted falling line, both in nearly the same gray"><figcaption>The red line and the green line land three steps apart. The dots do the work that color did.</figcaption></figure>
-<h2>What to draw instead</h2>
-<p>Give each series its own line pattern and write its name beside it. The reader can then skip the legend.</p>
-<blockquote>Print a chart in black and white before you publish it.</blockquote>
-<p>The same check helps readers who cannot distinguish red from green.</p>`,
-    },
-    {
-      title: 'How a page stays on the screen',
-      source: 'Hardware',
-      author: 'Pressline',
-      format: 'html',
-      content: `<p>An e-ink screen uses power when the page changes. Once the page is drawn, the picture stays there without any.</p>
-<h2>Particles in a capsule</h2>
-<p>The screen is filled with tiny capsules. Each one holds white and black particles that carry opposite charges. A voltage pulls one color to the surface and leaves it there.</p>
-<h2>Why the page flashes</h2>
-<p>Some particles lag behind and leave a faint ghost of the last page. A full refresh drives the whole screen to black and back, which clears it.</p>`,
-    },
-    {
-      title: 'Let the reader pick the type',
-      source: 'Typesetting',
-      author: 'Pressline',
-      format: 'html',
-      content: `<p>Every Kindle has a control for type size, and people use it. A book that fixes its text in points takes that choice away.</p>
-<h2>Relative sizes</h2>
-<p>This edition sets headings and captions in ems. When you raise the body size, they grow with it.</p>
-<h2>Room for long words</h2>
-<p>Links and code can be wider than a small screen. The stylesheet lets them break onto a second line.</p>`,
-    },
-    {
-      title: 'Follow the link back',
-      source: 'References',
-      author: 'Pressline',
-      format: 'html',
-      content: `<p>Web articles get corrected after they are published. An offline copy cannot know that.</p>
-<h2>Keep the address</h2>
-<p>When an article comes from the web, its original link sits under the headline. Open it once you are back online to check for changes.</p>`,
-    },
-  ],
-}
+/** The pages to show. `find` picks the page that holds it. */
+const shots = [
+  {
+    chapter: 'cover',
+    alt: 'The cover: The AI Revolution, The Road to Superintelligence, by Tim Urban.',
+  },
+  { chapter: 'nav', alt: 'The contents page.' },
+  {
+    chapter: 'article-01',
+    find: 'img[src*="-01-1."]',
+    alt: 'A page with a drawing. A line for human progress runs flat for a long time, then shoots straight up. A stick figure stands just before the rise.',
+  },
+  {
+    chapter: 'article-01',
+    find: 'img[src*="-01-2."]',
+    alt: 'The same drawing as the stick figure sees it, without the rise. Below it: Which probably feels pretty normal.',
+  },
+  {
+    chapter: 'article-01',
+    find: 'h2',
+    alt: 'A page of text. It opens a chapter called The Far Future, Coming Soon.',
+  },
+  {
+    chapter: 'article-01',
+    find: 'img[src*="-01-3."]',
+    alt: 'A page with a chart of human progress over time. Arrows mark good and bad guesses about the future.',
+  },
+  {
+    chapter: 'article-01',
+    find: 'img[src*="-01-4."]',
+    alt: 'A page with a chart of human progress that climbs in waves shaped like the letter S.',
+  },
+]
 
-export async function buildSpecimen() {
-  const { bytes } = await prepareSend('send_digest', edition, {
-    fetch: async () => new Response(figure),
+/** Changes when the builder writes different pages, so a test can ask for new pictures. */
+export async function fingerprint() {
+  const article = markdownToArticle({
+    title: 'A sample',
+    author: 'Pressline',
+    source: 'Pressline',
+    sourceUrl: 'https://example.org/sample',
+    content:
+      '## Part one\n\nText with a [link](https://example.org).\n\n> A quote\n\n![A square](https://example.org/a.svg)\n\n1. One\n2. Two',
   })
-  const files = unzipSync(bytes)
-  const read = (path) => strFromU8(files['OEBPS/' + path])
-  const image = (path) =>
-    'data:image/svg+xml;base64,' + Buffer.from(files['OEBPS/' + path]).toString('base64')
-  const page = (name) => {
-    const body = /<body>([\s\S]*)<\/body>/.exec(read(name + '.xhtml'))[1]
-    // Every chapter shares one document here, so give IDs and links a chapter prefix.
-    const html = body
-      .replace(/ epub:type="[^"]*"/g, '')
-      .replace(/ id="([^"]+)"/g, ` id="book-${name}-$1"`)
-      .replace(/ href="([\w-]+)\.xhtml(?:#([^"]+))?"/g, (_, file, id) =>
-        id ? ` href="#book-${file}-${id}"` : ` href="#book-${file}"`,
-      )
-      .replace(/ src="(images\/[^"]+)"/g, (_, path) => ` src="${image(path)}"`)
-    return { name, html }
-  }
-  const specimen = {
-    styles: read('styles.css')
-      .replace(/^body \{/m, '& {')
-      .trim(),
-    pages: ['cover', 'nav', 'intro', ...edition.items.map((_, i) => 'article-0' + (i + 1))].map(
-      page,
-    ),
-  }
-  return `// Generated by scripts/build-specimen.mjs. Do not edit.\nexport const specimen = ${JSON.stringify(specimen, null, 2)}\n`
+  const square = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="9" height="9"/></svg>'
+  const book = await buildSingleArticleEpub(article, {
+    date: new Date('2026-12-30'),
+    fetch: async () => new Response(square),
+  })
+  const hash = createHash('sha256')
+  for (const [path, bytes] of Object.entries(unzipSync(book)))
+    if (/\.(css|xhtml|svg)$/.test(path)) hash.update(path).update(bytes)
+  return hash.digest('hex').slice(0, 16)
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const path = new URL('../apps/worker/src/specimen.ts', import.meta.url)
-  await writeFile(path, await buildSpecimen())
+/** Runs in the browser. Lays the chapters out in columns, one a page, and shows the page asked for. */
+function openPage({ width, chapters, shots }) {
+  const margin = 26
+  const frames = [...document.querySelectorAll('iframe')]
+  const pages = frames.map(({ contentDocument: { head, body } }, i) => {
+    const style = head.appendChild(head.ownerDocument.createElement('style'))
+    if (chapters[i] === 'cover') {
+      style.textContent = 'body{margin:0!important}'
+      return 1
+    }
+    style.textContent = `html{overflow:hidden}body{box-sizing:border-box;height:100vh;margin:0!important;
+      padding:${margin}px ${margin}px 42px;font-size:15px!important;column-fill:auto;
+      column-width:${width - 2 * margin}px;column-gap:${2 * margin}px}`
+    return Math.max(1, Math.ceil((body.scrollWidth - margin) / width))
+  })
+  const { chapter, find } = shots[location.hash.slice(1)]
+  const at = chapters.indexOf(chapter)
+  frames.forEach((frame, i) => (frame.hidden = i !== at))
+  const { body, title } = frames[at].contentDocument
+  const target = find && body.querySelector(find)
+  const page = target ? Math.floor(target.getBoundingClientRect().left / width) : 0
+  body.style.transform = `translateX(${-page * width}px)`
+  const sum = (list) => list.reduce((total, n) => total + n, 0)
+  const [name, number] = document.querySelectorAll('span')
+  name.textContent = title
+  number.textContent = `Page ${sum(pages.slice(0, at)) + page + 1} of ${sum(pages)}`
+  document.querySelector('p').hidden = chapter === 'cover'
 }
+
+/** Turns a screenshot into the grays an e-ink screen can draw, two pixels to a byte. */
+function sixteenGrays(screenshot) {
+  const { bytes } = processImage(screenshot, 'page.png')
+  const [across, down] = [2 * width, 2 * height]
+  // The packed pixels sit between a header and an ending that never change in size. Each row starts
+  // with a filter byte, which is always 0 here.
+  const pixels = unzlibSync(bytes.subarray(41, -16))
+  const step = pixels.length / down
+  const channels = (step - 1) / across
+  const gray = (x, y) => Math.round(pixels[y * step + 1 + x * channels] / 17)
+  const rows = Array.from({ length: down }, (_, y) =>
+    Buffer.from(
+      Array.from({ length: width }, (_, x) => (gray(2 * x, y) << 4) | gray(2 * x + 1, y)),
+    ),
+  )
+  return png({ width: across, height: down, depth: 4, type: 0, rows })
+}
+
+async function save(path, data) {
+  await mkdir(dirname(path), { recursive: true })
+  await writeFile(path, data)
+}
+
+async function build() {
+  const article = await extractUrl(post)
+  const book = await buildSingleArticleEpub(article)
+  const files = unzipSync(book)
+  const wanted = article.html.match(/<img\s/g)?.length ?? 0
+  const pictures = Object.keys(files).filter((path) => path.startsWith('OEBPS/images/article'))
+  if (pictures.length !== wanted)
+    throw new Error(`The book holds ${pictures.length} of the ${wanted} pictures in the post.`)
+
+  const root = fileURLToPath(new URL('..', import.meta.url))
+  const folder = join(root, 'dist/examples/specimen')
+  await save(folder + '.epub', book)
+  for (const [path, bytes] of Object.entries(files)) await save(join(folder, path), bytes)
+  const chapters = ['cover', 'nav', 'intro', 'article-01']
+  const reader = join(folder, 'reader.html')
+  await save(
+    reader,
+    `<!doctype html><meta charset="utf-8"><style>
+body { margin: 0; overflow: hidden; background: #fff; }
+iframe { display: block; width: ${width}px; height: ${height}px; border: 0; }
+p { position: absolute; left: 26px; right: 26px; bottom: 12px; display: flex; gap: 1rem; margin: 0; font: 11.5px/1.4 Helvetica, Arial, sans-serif; color: #333; }
+span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[hidden] { display: none; }
+</style>${chapters.map((name) => `<iframe src="OEBPS/${name}.xhtml"></iframe>`).join('')}
+<p><span></span><span></span></p>
+<script>${openPage}
+onload = () => openPage(${JSON.stringify({ width, chapters, shots })})</script>`,
+  )
+
+  for (const i of shots.keys()) {
+    const shot = join(folder, `page-${i + 1}.png`)
+    const page = pathToFileURL(reader).href + '#' + i
+    const args = ['scripts/share-card/render.sh', page, shot, `${width},${height}`, '2']
+    execFileSync('sh', args, { cwd: root, stdio: ['ignore', 'ignore', 'pipe'] })
+    const drawn = sixteenGrays(await readFile(shot))
+    await save(join(root, `apps/worker/public/specimen/${i + 1}.png`), drawn)
+  }
+  const facts = { post, built: await fingerprint(), pages: shots.map((shot) => shot.alt) }
+  await save(
+    join(root, 'apps/worker/src/specimen.ts'),
+    `// Generated by scripts/build-specimen.mjs. Do not edit.
+/** The post, the EPUB layout its pages were drawn from, and what each page in /specimen shows. */
+export const specimen = ${JSON.stringify(facts, null, 2)}
+`,
+  )
+  console.log(`${pictures.length} pictures from the post are in dist/examples/specimen.epub:`)
+  for (const path of pictures.sort((a, b) => a.localeCompare(b, 'en', { numeric: true })))
+    console.log(`  ${path}  ${files[path].length} bytes`)
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) await build()

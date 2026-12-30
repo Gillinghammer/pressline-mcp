@@ -24,7 +24,29 @@ const item = z
   .partial()
   .extend({ url: url.optional() })
   .refine((x) => !!x.url !== !!x.content, 'Provide either url or content')
+const feedUrl = z.object({ url: url.max(2048) })
+const timezone = label.refine((timeZone) => {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone })
+    return !/^[+-]/.test(timeZone)
+  } catch {
+    return false
+  }
+}, 'Use an IANA timezone such as America/New_York')
+
 export const schemas = {
+  add_feed: feedUrl,
+  remove_feed: feedUrl,
+  list_feeds: z.object({}),
+  set_digest_schedule: z.strictObject({
+    enabled: z.boolean(),
+    time: z
+      .string()
+      .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+      .default('06:00'),
+    timezone: timezone.describe('IANA timezone, for example America/New_York'),
+  }),
+  send_digest_now: z.object({ dry_run: z.boolean().optional() }),
   send_url: z.object({ url, title: label.optional(), ...output }),
   send_article: z.object({ ...article, ...output }),
   send_digest: z.object({
@@ -52,6 +74,13 @@ export const schemas = {
 }
 export type ToolName = keyof typeof schemas
 const descriptions: Record<ToolName, string> = {
+  add_feed: 'Add an RSS feed, Atom feed or Substack site to your daily Kindle newspaper.',
+  remove_feed: 'Remove a feed from your newspaper using its URL from list_feeds.',
+  list_feeds: 'Show your newspaper feeds and delivery schedule.',
+  set_digest_schedule:
+    'Turn daily delivery on or off. Choose a local time in HH:MM (default 06:00) and a timezone.',
+  send_digest_now:
+    'Send new stories from your feeds to Kindle now. Set dry_run to true to preview without sending.',
   send_url: 'Extract a web article and send a Kindle EPUB.',
   send_article: 'Turn Markdown or HTML into a Kindle EPUB.',
   send_digest: 'Combine ordered articles into a single edition. Supply url or content per item.',
@@ -63,7 +92,10 @@ const descriptions: Record<ToolName, string> = {
 export const toolDefinitions = (Object.keys(schemas) as ToolName[]).map((name) => ({
   name,
   description: descriptions[name],
-  inputSchema: z.toJSONSchema(schemas[name], { target: 'draft-7' }) as Record<string, unknown>,
+  inputSchema: z.toJSONSchema(schemas[name], {
+    target: 'draft-7',
+    io: name === 'set_digest_schedule' ? 'input' : 'output',
+  }) as Record<string, unknown>,
 }))
 export interface PreparedSend extends Attachment {
   dry_run?: boolean

@@ -26,13 +26,11 @@ export interface Env {
   RESEND_API_KEY?: string
   RESEND_FROM_EMAIL?: string
   /** Only the exact value 'production' takes real payments. Anything else is test mode. */
-  POLAR_ENV?: string
-  POLAR_LIVE_PRODUCT_ID?: string
-  POLAR_LIVE_CHECKOUT_LINK?: string
-  POLAR_LIVE_WEBHOOK_SECRET?: string
-  POLAR_SANDBOX_PRODUCT_ID?: string
-  POLAR_SANDBOX_CHECKOUT_LINK?: string
-  POLAR_SANDBOX_WEBHOOK_SECRET?: string
+  STRIPE_ENV?: 'test' | 'production'
+  STRIPE_SECRET_KEY?: string
+  STRIPE_WEBHOOK_SECRET?: string
+  STRIPE_PRICE_MONTHLY?: string
+  STRIPE_PRICE_YEARLY?: string
   X_PIXEL_ID?: string
   X_LEAD_EVENT_ID?: string
   X_PURCHASE_EVENT_ID?: string

@@ -8,7 +8,7 @@ export const privacy = (senderAddress: string) => `<h1>Privacy policy</h1>
 <p class="fine">Last updated ${updated}</p>
 
 <h2>Who runs Pressline</h2>
-<p>Pressline is run by Colin Gillingham. In this policy, "we" means Colin. For any question or request about your data, write to ${mail}.</p>
+<p>Pressline is a PhoneScreen AI LLC company. PhoneScreen AI LLC sells the hosted service, and in this policy "we" means PhoneScreen AI LLC. For any question or request about your data, write to ${mail}.</p>
 <p>This policy covers presslinemcp.com and the hosted server. If you run <a href="${repo}">the open source version</a> yourself, your documents and settings stay on your computer and we receive nothing. They still go to the email provider you choose, and to Amazon.</p>
 
 <h2>What we store</h2>
@@ -16,8 +16,9 @@ export const privacy = (senderAddress: string) => `<h1>Privacy policy</h1>
 <div><dt>Your Kindle address</dt><dd>We use it to deliver your editions. Before a key can send, we email a code to the address to check that it is yours, and we store when you confirmed it.</dd></div>
 <div><dt>Your API key</dt><dd>We store a one-way hash of the key. We cannot read the key itself.</dd></div>
 <div><dt>A send log</dt><dd>For each edition or preview: the title, file name, file size, delivery service, message ID and time. Your agent can read this log with <code>list_recent_sends</code>.</dd></div>
+<div><dt>Your newspaper</dt><dd>If you add feeds, we store their URLs, your schedule, the issue number and the last delivery time. We keep hashes of recent story identifiers, links and titles to skip repeats. Pressline requests the feeds and their images when it builds an issue. When a feed entry is only a link, Pressline requests that page too.</dd></div>
 <div><dt>Your waitlist email</dt><dd>Only if you join the waitlist. We use it to tell you when hosted sending opens.</dd></div>
-<div><dt>Subscription status</dt><dd>When billing opens, Polar takes the payment and holds your name, email and card details. We store the subscription ID, the checkout ID and whether the subscription is active. We never see your card number.</dd></div>
+<div><dt>Subscription status</dt><dd>When billing opens, PhoneScreen AI LLC is the seller and Stripe handles the payment. Stripe holds your name, email and card details. We can see your name, email and payments there, but never your full card number. In our own database we store the subscription ID, the checkout ID and whether the subscription is active.</dd></div>
 <div><dt>Campaign tags</dt><dd>If you arrive through a link with campaign tags, we store the tags, such as <code>utm_campaign</code>, and X's click ID, <code>twclid</code>. If you then join the waitlist, create a key, pay or send, we link that step to the visit. This tells us which ads work.</dd></div>
 <div><dt>Usage counters</dt><dd>To stop abuse, we count requests for each key, network and Kindle address. The counters hold keyed hashes, not IP addresses. Each one is deleted within about a day of its limit resetting. The longest limit runs for 30 days.</dd></div>
 </dl>
@@ -39,7 +40,7 @@ export const privacy = (senderAddress: string) => `<h1>Privacy policy</h1>
 <ul>
 <li><b>Cloudflare</b> runs the website, the database and email delivery.</li>
 <li><b>Amazon</b> receives the editions you send to your Kindle.</li>
-<li><b>Polar</b> handles payments when billing opens.</li>
+<li><b>Stripe</b> handles payments for PhoneScreen AI LLC when billing opens.</li>
 <li><b>X</b> receives ad measurement data if you allow it.</li>
 <li><b>Google</b> hosts the inbox that receives mail sent to ${contact}.</li>
 </ul>
@@ -59,14 +60,14 @@ export const terms = (open: boolean) => `<h1>Terms of service</h1>
 <p class="fine">Last updated ${updated}</p>
 
 <h2>The agreement</h2>
-<p>These terms are between you and Colin Gillingham, who runs Pressline. You accept them when you create a key or use the hosted server. The <a href="${repo}">open source version</a> is covered by its MIT license instead.</p>
+<p>These terms are between you and PhoneScreen AI LLC, the company behind Pressline and the seller of the hosted service. You accept them when you create a key or use the hosted server. The <a href="${repo}">open source version</a> is covered by its MIT license instead.</p>
 
 <h2>What you get</h2>
 <p>The hosted server turns links, drafts and files into Kindle editions and emails them to your own Kindle. You need a Send-to-Kindle address, and you need to approve our sender address at Amazon.</p>
 
 <h2>Price and billing</h2>
 ${open ? '' : '<p><b>Billing is not open yet.</b> Today, hosted keys build previews and do not send email, and nobody is charged. The terms below apply once billing opens.</p>'}
-<p>Hosted costs $5 a month for each key. Tax can be added at checkout. Polar handles the payment, and the subscription renews every month until you cancel. After you cancel, the key keeps sending until the end of the period you paid for. If something is wrong with a charge, write to ${mail}.</p>
+<p>Hosted costs $5 a month or $50 a year for each key. Paying by the year saves about 17%. PhoneScreen AI LLC is the seller, and Stripe handles the payment. Tax can be added at checkout. The subscription renews every month or every year, whichever you chose, until you cancel. After you cancel, the key keeps sending until the end of the period you paid for. If something is wrong with a charge, write to ${mail}.</p>
 <p>A key made while billing was in test mode never becomes a paid key. Create a new one to subscribe.</p>
 
 <h2>Fair use</h2>
@@ -92,4 +93,4 @@ ${open ? '' : '<p><b>Billing is not open yet.</b> Today, hosted keys build previ
 <p>You can stop at any time. To close your account and delete its data, write to ${mail}. We can change or close the service. If we close it, we will stop future charges. If these terms change, we update this page and the date at the top.</p>
 
 <h2>Trademarks</h2>
-<p>Kindle and Amazon are trademarks of Amazon. Pressline is an independent project and is not connected to Amazon.</p>`
+<p>Kindle and Amazon are trademarks of Amazon. Pressline is a PhoneScreen AI LLC company and is not connected to Amazon.</p>`

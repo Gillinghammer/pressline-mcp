@@ -38,14 +38,27 @@ export async function insertKey(
 export async function findUser(request: Request, env: Env): Promise<User | null> {
   const token = /^Bearer (pl_\S{1,200})$/i.exec(request.headers.get('Authorization') ?? '')?.[1]
   if (!token) return null
+  return userForKey(env, 'k.key_hash=?', await digest(token))
+}
+
+export async function scheduledUser(env: Env, userId: string): Promise<User | null> {
+  const user = await userForKey(env, 'k.user_id=?', userId)
+  return user?.access === 'preview' ? null : user
+}
+
+async function userForKey(
+  env: Env,
+  predicate: 'k.key_hash=?' | 'k.user_id=?',
+  value: string,
+): Promise<User | null> {
   const row = await env.DB.prepare(
     `SELECT u.id,u.kindle_email,k.mode,k.billing_env,k.is_operator,
     EXISTS(SELECT 1 FROM subscriptions s
-      WHERE s.user_id=u.id AND s.active=1 AND s.environment='production') AS subscribed
+      WHERE s.user_id=u.id AND s.id GLOB 'sub_*' AND s.active=1 AND s.environment='production') AS subscribed
     FROM api_keys k JOIN users u ON k.user_id=u.id
-    WHERE k.key_hash=? AND k.revoked_at IS NULL`,
+    WHERE ${predicate} AND k.revoked_at IS NULL ORDER BY k.is_operator DESC, k.mode='live' DESC, k.billing_env='production' DESC LIMIT 1`,
   )
-    .bind(await digest(token))
+    .bind(value)
     .first<Omit<User, 'access'> & { is_operator: number; subscribed: number }>()
   if (!row) return null
   const { is_operator, subscribed, ...user } = row

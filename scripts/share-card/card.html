@@ -5,21 +5,17 @@
     /* Colors, type and device styling come from apps/worker/src/landing-styles.ts */
     @font-face {
       font-family: 'Libre Caslon Condensed';
-      font-weight: 400;
-      src: url(../../apps/worker/public/fonts/libre-caslon-condensed-400.woff2);
-    }
-    @font-face {
-      font-family: 'Libre Caslon Condensed';
       font-weight: 600;
       src: url(../../apps/worker/public/fonts/libre-caslon-condensed-600.woff2);
     }
+    @font-face {
+      font-family: 'Libre Caslon Condensed';
+      font-weight: 400;
+      src: url(../../apps/worker/public/fonts/libre-caslon-condensed-400.woff2);
+    }
     :root {
-      --paper: #faf8f4;
-      --ink: #141413;
-      --soft: #56534c;
-      --rule: #cbc7bd;
-      --screen: #e4e2db;
-      --serif: 'Libre Caslon Condensed', Georgia, serif;
+      --ground: #eee;
+      --ink: #111;
     }
     * {
       box-sizing: border-box;
@@ -30,62 +26,54 @@
       width: 1200px;
       height: 630px;
       overflow: hidden;
-      background: var(--paper);
+      background: var(--ground);
       color: var(--ink);
-      font-family: var(--serif);
+      font-family: 'Libre Caslon Condensed', Georgia, serif;
     }
-    .copy {
+    .word {
       position: absolute;
-      left: 56px;
-      top: 40px;
-      width: 634px;
-    }
-    .nameplate {
+      left: 60px;
+      top: 44px;
       font-weight: 600;
-      font-size: 104px;
-      line-height: 0.85;
-      letter-spacing: -0.02em;
-      padding-bottom: 22px;
-    }
-    .rules {
-      height: 9px;
-      border-top: 4px solid;
-      border-bottom: 1px solid;
+      font-size: 64px;
+      line-height: 1;
+      letter-spacing: -0.015em;
     }
     h1 {
+      position: absolute;
+      left: 56px;
+      top: 144px;
       font-weight: 600;
       font-size: 112px;
-      line-height: 1.1;
-      letter-spacing: -0.02em;
-      margin-top: 32px;
+      line-height: 0.93;
+      letter-spacing: -0.022em;
     }
-    h1 span {
+    h1 span,
+    .deck span {
       display: block;
       white-space: nowrap;
     }
-    .divider {
+    .deck {
       position: absolute;
-      left: 719px;
-      top: 36px;
-      bottom: 36px;
-      border-left: 1px solid var(--rule);
+      left: 60px;
+      top: 502px;
+      font-size: 38px;
+      line-height: 1.2;
     }
     .device {
       position: absolute;
-      left: 748px;
-      top: 36px;
-      width: 396px;
-      background: #262523;
-      border-radius: 20px;
-      padding: 24px 21px 62px;
-      box-shadow: inset 0 0 0 1px #45433f;
+      left: 784px;
+      top: 48px;
+      width: 356px;
+      height: 500px;
+      background: var(--ink);
+      border-radius: 25px;
+      padding: 22px 22px 0;
     }
     .screen {
       position: relative;
       aspect-ratio: 3/4;
-      overflow: hidden;
       background: #fff;
-      filter: grayscale(1);
     }
     .screen img {
       display: block;
@@ -96,20 +84,45 @@
       content: '';
       position: absolute;
       inset: 0;
-      z-index: 1;
-      background: var(--screen);
+      background: var(--ground);
       mix-blend-mode: multiply;
+    }
+    .chin {
+      display: flex;
+      justify-content: space-between;
+      padding-top: 11px;
+    }
+    .chin svg {
+      width: 62px;
+      height: 40px;
+      border: 2px solid #888;
+      border-radius: 8px;
+      fill: none;
+      stroke: var(--ground);
+      stroke-width: 2.5;
+    }
+    /* Dots of exactly two pixels, so none of them blur. */
+    .shadow {
+      position: absolute;
+      left: 778px;
+      top: 548px;
+      width: 368px;
+      image-rendering: pixelated;
     }
   </style>
   <body>
-    <div class="copy">
-      <p class="nameplate">Pressline</p>
-      <div class="rules"></div>
-      <h1><span>Tell your agent</span><span>to send it to</span><span>your Kindle</span></h1>
-    </div>
-    <div class="divider"></div>
+    <p class="word">Pressline</p>
+    <h1><span>Send articles</span><span>to your Kindle</span><span>just by asking</span></h1>
+    <p class="deck">
+      <span>Get your favorite Substacks and blogs</span><span>delivered every morning.</span>
+    </p>
     <div class="device">
       <div class="screen"><img src="cover.svg" alt="" /></div>
+      <div class="chin">
+        <svg viewBox="-20 -8 60 36"><path d="M12.5 4 L6.5 10 L12.5 16" /></svg>
+        <svg viewBox="-20 -8 60 36"><path d="M7.5 4 L13.5 10 L7.5 16" /></svg>
+      </div>
     </div>
+    <img class="shadow" src="shadow.png" alt="" />
   </body>
 </html>

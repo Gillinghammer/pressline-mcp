@@ -16,7 +16,15 @@ it('negotiates stdio, saves an edition, and reads history', async () => {
         env: { PRESSLINE_HOME: home, HOME: home, USERPROFILE: home },
       }),
     )
-    expect((await client.listTools()).tools).toHaveLength(6)
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(
+      expect.arrayContaining([
+        'add_feed',
+        'remove_feed',
+        'list_feeds',
+        'set_digest_schedule',
+        'send_digest_now',
+      ]),
+    )
     const call = async (name: string, args = {}) => {
       const result = await client.callTool({ name, arguments: args })
       expect(result.isError).toBeFalsy()
@@ -32,6 +40,50 @@ it('negotiates stdio, saves an edition, and reads history', async () => {
     expect(saved.save_path).toBe(join(home, 'b.epub'))
   } finally {
     await client.close()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+it('keeps a daily issue across CLI runs and skips a second delivery', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'pressline-cron-'))
+  const { writeFile, readdir } = await import('node:fs/promises')
+  const { execFileSync } = await import('node:child_process')
+  try {
+    await writeFile(join(home, 'config.json'), JSON.stringify({ provider: 'save_to_disk' }))
+    const stub = join(home, 'fetch.cjs')
+    await writeFile(
+      stub,
+      `globalThis.fetch = async () => new Response('<rss><channel><item><title>Hello</title><description>A story.</description></item></channel></rss>')`,
+    )
+    const run = () =>
+      JSON.parse(
+        execFileSync(
+          process.execPath,
+          [
+            '--require',
+            stub,
+            fileURLToPath(new URL('../dist/index.js', import.meta.url)),
+            'digest',
+            '--if-due',
+          ],
+          { env: { PRESSLINE_HOME: home }, encoding: 'utf8' },
+        ),
+      )
+    expect(run()).toMatchObject({ message: 'No issue due.' })
+    await writeFile(
+      join(home, 'newspaper.json'),
+      JSON.stringify({
+        feeds: ['https://example.org/feed'],
+        issue: 0,
+        seen: [],
+        lastSent: '',
+        schedule: { enabled: true, time: new Date().toISOString().slice(11, 16), timezone: 'UTC' },
+      }),
+    )
+    expect(run()).toMatchObject({ provider: 'save_to_disk', issue: 1 })
+    expect(run()).toMatchObject({ message: 'No issue due.' })
+    expect(await readdir(join(home, 'books'))).toHaveLength(1)
+  } finally {
     await rm(home, { recursive: true, force: true })
   }
 })

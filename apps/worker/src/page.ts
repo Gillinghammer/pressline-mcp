@@ -9,7 +9,7 @@ const site = 'https://presslinemcp.com'
 // Drawn by scripts/share-card. X and others cache by address, so rename the file if the art changes.
 const shareImage = site + '/og.png'
 const shareAlt =
-  'Pressline. Tell your agent to send it to your Kindle. Beside it, a Kindle shows the contents page of an edition.'
+  'Pressline. Send articles to your Kindle just by asking. Get your favorite Substacks and blogs delivered every morning. Beside the words, a Kindle shows the cover of a book with four articles.'
 
 /** The parts of <head> every page shares. `path` is the page's own address on the site. */
 export const head = (path: string, title: string, description: string) => `<meta charset="utf-8">
@@ -30,15 +30,32 @@ export const head = (path: string, title: string, description: string) => `<meta
 <meta name="twitter:description" content="${description}">
 <meta name="twitter:image" content="${shareImage}">
 <meta name="twitter:image:alt" content="${shareAlt}">
-<meta name="theme-color" content="#faf8f4">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23141413'/%3E%3Ctext x='16' y='25' text-anchor='middle' font-family='Georgia,serif' font-weight='bold' font-size='26' fill='%23faf8f4'%3EP%3C/text%3E%3C/svg%3E">
+<meta name="theme-color" content="#eeeeee">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23111111'/%3E%3Ctext x='16' y='25' text-anchor='middle' font-family='Georgia,serif' font-weight='bold' font-size='26' fill='%23eeeeee'%3EP%3C/text%3E%3C/svg%3E">
 <link rel="preload" href="/fonts/libre-caslon-condensed-600.woff2" as="font" type="font/woff2" crossorigin>
 <script defer src="${pulse}/p.js"></script>`
 
+/** The bar at the top. Other pages pass the home page's address, so the links lead back to it. */
+export const header = (home = '') => `<header class="wrap bar">
+<a class="word" href="${home || '#top'}">Pressline</a>
+<nav aria-label="Main">
+<a href="${home}#install">Set it up</a>
+<a href="${home}#pricing">Pricing</a>
+<a href="${home}#developers">For developers</a>
+</nav>
+</header>`
+
 export const footer = (extra = '') => `<footer>
-<span>Pressline is MIT licensed. © 2026 Colin Gillingham.</span>
-<span>Kindle is a trademark of Amazon. Pressline is an independent project.</span>
-<nav class="legal-links" aria-label="Legal and contact"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="mailto:${contact}">Contact</a><a href="${repo}">GitHub</a>${extra}</nav>
+<div class="fade" aria-hidden="true"></div>
+<div class="foot"><div class="wrap">
+<p>Pressline is a PhoneScreen AI LLC company.<br>Kindle is a trademark of Amazon, which is not involved in Pressline.<br>© 2026 Colin Gillingham. MIT license.</p>
+<nav aria-label="Legal and contact">
+<a href="/privacy">Privacy</a>
+<a href="/terms">Terms</a>
+<a href="mailto:${contact}">Contact</a>
+<a href="${repo}">GitHub</a>
+${extra}</nav>
+</div></div>
 </footer>`
 
 /** Sends HTML with a strict content policy. X hosts are allowed only in the pixel's own frame. */
@@ -61,7 +78,7 @@ export function htmlResponse(
     "font-src 'self'",
     "style-src 'unsafe-inline'",
     `script-src ${script.join(' ')}`,
-    `img-src data:${beacons}`,
+    `img-src 'self' data:${beacons}`,
     `connect-src 'self' ${pulse}${beacons}`,
   ]
   return new Response(body, {
@@ -86,18 +103,11 @@ ${head(path, title + ': Pressline', description)}
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<div class="sheet">
-<header>
-<div class="masthead small"><a class="nameplate" href="/">Pressline</a></div>
-<nav class="sections" aria-label="Site">
-<a href="/">Home</a><a href="/#connect">Get a key</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="${repo}">GitHub</a>
-</nav>
-</header>
-<main id="main" class="prose">
+${header('/')}
+<main id="main" class="wrap prose">
 ${body}
 </main>
 ${footer()}
-</div>
 </body>
 </html>`)
 }

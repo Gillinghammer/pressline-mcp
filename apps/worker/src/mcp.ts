@@ -1,13 +1,17 @@
 import {
   deliver,
   prepareSend,
+  manageNewspaper,
+  newspaperDue,
+  prepareNewspaper,
   toolDefinitions,
   type Attachment,
   type DeliveryOptions,
 } from '@pressline/core'
+import { withNewspaper, sendDue } from './newspapers.js'
 import { z } from 'zod'
 import { note } from './attribution.js'
-import { billingClosed, checkout, selling } from './billing.js'
+import { billingClosed, checkout, checkoutPlan, selling } from './billing.js'
 import { HttpError, json, type EmailSender, type Env, type User } from './env.js'
 import { accountLimits, bodyLimit, DAY, network, readText, reserveSend, take } from './limits.js'
 import { checkCode, issueCode, isVerified } from './verify.js'
@@ -25,6 +29,11 @@ for (const tool of tools) {
       type: 'boolean',
       description:
         'Email a 6 digit code to the Kindle address, to confirm it before the first send.',
+    }
+    properties.plan = {
+      type: 'string',
+      enum: ['month', 'year'],
+      description: 'For start_checkout, pay $5 per month (default) or $50 per year.',
     }
     properties.start_checkout = {
       type: 'boolean',
@@ -177,7 +186,17 @@ async function execute(
   env: Env,
   user: User,
   net: string,
+  scheduledAt?: Date,
 ) {
+  if (['add_feed', 'remove_feed', 'list_feeds', 'set_digest_schedule'].includes(name)) {
+    if (name === 'add_feed' && !(await take(env, 'feed', user.id, 30, DAY)))
+      throw new ToolError('This key can add feeds 30 times a day.')
+    return withNewspaper(env, user.id, async (state, save) => {
+      const result = await readable(() => manageNewspaper(state, name, args))
+      if (name !== 'list_feeds') await save(state)
+      return result
+    })
+  }
   if (name === 'list_recent_sends') {
     const { limit } = z
       .strictObject({ limit: z.number().int().min(1).max(100).default(10) })
@@ -198,6 +217,7 @@ async function execute(
         show_setup_guide: z.boolean().default(true),
         send_verification_code: z.boolean().default(false),
         start_checkout: z.boolean().default(false),
+        plan: checkoutPlan,
         verification_code: z
           .string()
           .trim()
@@ -225,7 +245,7 @@ async function execute(
     const verified = await isVerified(env, user.id, recipient)
     let checkoutUrl: string | undefined
     if (input.start_checkout) {
-      checkoutUrl = checkout(env, user)
+      checkoutUrl = await checkout(env, user, input.plan)
       await note(env, user.id, 'checkout')
     }
     const address = sender(env)
@@ -283,7 +303,32 @@ async function execute(
     throw new ToolError(
       'Your network has reached its daily limit for previews. It resets at 00:00 UTC.',
     )
-  const file = await readable(() => prepareSend(name, args))
+  if (name === 'send_digest_now') {
+    return withNewspaper(env, user.id, async (state, save) => {
+      const now = scheduledAt ?? new Date()
+      if (scheduledAt && !newspaperDue(state, now)) return
+      const edition = await readable(() => prepareNewspaper(state, args, now))
+      if (!edition.file) return edition
+      const result = await dispatch(env, user, args, dry, edition.file)
+      if (!dry) await save(edition.next)
+      return { ...result, issue: edition.next.issue, failed: edition.failed }
+    })
+  }
+  return dispatch(env, user, args, dry, await readable(() => prepareSend(name, args)))
+}
+
+export async function runScheduled(env: Env, now: Date) {
+  await sendDue(env, now, (user) => execute('send_digest_now', {}, env, user, '', now))
+}
+
+async function dispatch(
+  env: Env,
+  user: User,
+  args: Record<string, unknown>,
+  dry: boolean,
+  file: Attachment,
+) {
+  const provider = mailer(env)
   if (!dry) {
     const refused = await reserveSend(env, user.id, user.access, user.kindle_email)
     if (refused) throw new ToolError(refused)

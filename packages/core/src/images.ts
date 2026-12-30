@@ -1,4 +1,5 @@
 import { DOMParser } from 'linkedom'
+import { gifToPng } from './gif.js'
 import { download } from './http.js'
 import { grayscalePng } from './png.js'
 import type { ImageAsset, ImageOptions } from './types.js'
@@ -96,6 +97,8 @@ export function processImage(bytes: Uint8Array, filename: string): ImageAsset | 
         .slice(0, 64) || 'figure'
     if ([137, 80, 78, 71, 13, 10, 26, 10].every((n, i) => bytes[i] === n))
       return { bytes: grayscalePng(bytes), filename: stem + '.png', mimeType: 'image/png' }
+    if (/^GIF8[79]a/.test(new TextDecoder('latin1').decode(bytes.subarray(0, 6))))
+      return { bytes: gifToPng(bytes), filename: stem + '.png', mimeType: 'image/png' }
     if (
       bytes.length > 16 &&
       bytes[0] === 255 &&

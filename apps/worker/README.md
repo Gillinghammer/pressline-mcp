@@ -15,7 +15,7 @@ npm run dev
 | Paid     | A live key created while billing is open, with an active production subscription        | One `@kindle.com` or `@free.kindle.com` address, after a code confirms it |
 | Operator | `npm run admin -- operator-key ADDRESS`                                                 | Addresses in `TEST_RECIPIENT_ALLOWLIST`                                   |
 
-Each key and each subscription stores the Polar environment it was created in. Sending needs both to be `production`, so a sandbox key or a test card payment can never send, even after you open real billing. `users.plan` is an old column that nothing reads.
+Each key and each subscription stores the Stripe environment it was created in. Sending needs both to be `production`, so a sandbox key or a test card payment can never send, even after you open real billing. `users.plan` is an old column that nothing reads.
 
 Limits, which live in `src/limits.ts`:
 
@@ -34,51 +34,31 @@ Limits, which live in `src/limits.ts`:
 
 Set secrets with `npx wrangler secret put NAME`. Everything else is under `[vars]` in `wrangler.toml`.
 
-| Name                                                                                      | Kind                | Use                                                                          |
-| ----------------------------------------------------------------------------------------- | ------------------- | ---------------------------------------------------------------------------- |
-| `HASH_SECRET`                                                                             | Secret              | Required. Keys the hashes in limit counters and verification codes           |
-| `ADMIN_TOKEN`                                                                             | Secret              | Protects `/api/admin`. Without it those routes return 404                    |
-| `POLAR_ENV`                                                                               | Var                 | `sandbox` or `production`                                                    |
-| `POLAR_LIVE_PRODUCT_ID`                                                                   | Var                 | The $5 a month product in Polar production                                   |
-| `POLAR_LIVE_WEBHOOK_SECRET`                                                               | Secret              | Signing secret of the production webhook                                     |
-| `POLAR_LIVE_CHECKOUT_LINK`                                                                | Secret              | Production Checkout Link for that product                                    |
-| `POLAR_SANDBOX_PRODUCT_ID`, `POLAR_SANDBOX_WEBHOOK_SECRET`, `POLAR_SANDBOX_CHECKOUT_LINK` | Var, Secret, Secret | Optional. The same three for Polar Sandbox. Operator keys use them for tests |
-| `X_PIXEL_ID`                                                                              | Var                 | Turns on the X Pixel and its consent notice                                  |
-| `X_LEAD_EVENT_ID`, `X_PURCHASE_EVENT_ID`                                                  | Var                 | Event IDs from X Events Manager, such as `tw-abc12-def34`                    |
-| `FROM_EMAIL`, `FROM_NAME`                                                                 | Var                 | The sender. Onboard the domain to Cloudflare Email Sending first             |
+| Name                                          | Kind   | Use                                                                |
+| --------------------------------------------- | ------ | ------------------------------------------------------------------ |
+| `HASH_SECRET`                                 | Secret | Required. Keys the hashes in limit counters and verification codes |
+| `ADMIN_TOKEN`                                 | Secret | Protects `/api/admin`. Without it those routes return 404          |
+| `STRIPE_ENV`                                  | Var    | `test` (default) or `production`                                   |
+| `STRIPE_PRICE_MONTHLY`, `STRIPE_PRICE_YEARLY` | Vars   | Recurring Stripe Price IDs for $5/month and $50/year               |
+| `STRIPE_SECRET_KEY`                           | Secret | Stripe API key for the selected mode                               |
+| `STRIPE_WEBHOOK_SECRET`                       | Secret | Signing secret of the Stripe webhook endpoint                      |
+| `X_PIXEL_ID`                                  | Var    | Turns on the X Pixel and its consent notice                        |
+| `X_LEAD_EVENT_ID`, `X_PURCHASE_EVENT_ID`      | Var    | Event IDs from X Events Manager, such as `tw-abc12-def34`          |
+| `FROM_EMAIL`, `FROM_NAME`                     | Var    | The sender. Onboard the domain to Cloudflare Email Sending first   |
 
 Without the `EMAIL` binding, the Worker falls back to AgentMail (`AGENTMAIL_API_KEY`, `AGENTMAIL_INBOX_ID`) or Resend (`RESEND_API_KEY`, `RESEND_FROM_EMAIL`).
 
-## Open real billing
+## Stripe Checkout
 
-Until you do this, the site shows a waitlist and nobody can pay.
+The checked-in prices belong to the PhoneScreen AI LLC test product. In `test`, operator keys can start test Checkout sessions. Public keys stay in preview and the site shows the waitlist. D1 stores test mode as `sandbox` for compatibility with existing keys.
 
-The production product, Checkout Link, webhook and both production secrets are already set for presslinemcp.com. These steps remain:
+1. In the matching Stripe mode, add a webhook for `https://presslinemcp.com/api/webhooks/stripe`. Select snapshot events for `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.paid` and `invoice.payment_failed`.
+2. Configure `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` as Worker secrets. The API key needs access to create Checkout sessions and retrieve subscriptions. Keep local test secrets out of version control.
+3. To open public billing, use the production webhook and API key, replace both test prices with live Price IDs and set `STRIPE_ENV` to `production`. Check `/api/health` for `"billing":"live"`. This checks local configuration only. Verify a complete checkout and cancellation against Stripe before launch.
 
-1. Colin completes Polar approval for the `invisible-crm` organization. In the production dashboard, open **Finance → Account**, finish the checklist and choose **Submit for review**. Then open the Checkout Link in a browser. If it says "Payments are currently unavailable", stop here. The site cannot detect this, so opening billing would send visitors to a checkout that does not work.
-2. In `wrangler.toml`, set `POLAR_ENV = "production"`.
-3. In the root `README.md`, update the hosted section and the price in the table at the top. Both say billing is not open yet.
-4. At the repository root, run `npm run build && npm run deploy -w @pressline/worker`. Then run `curl https://presslinemcp.com/api/health`. It should say `"billing":"live"`. If it says `misconfigured`, a setting is missing or still belongs to the sandbox, and the site keeps the waitlist up until that is fixed.
+A Checkout session belongs to one Pressline user. Stripe copies the user ID to the subscription metadata. The webhook checks the price and grants access only for active or trialing subscriptions. If the deployment receives invoices for other products, their subscriptions grant no access.
 
-After you deploy, you can test it with one real purchase. Create a new key, subscribe, and check that `configure` reports `"access":"paid"`. Then revoke the subscription in Polar and refund it.
-
-### Set up Polar for your own copy
-
-Do this before the steps above if you host your own Worker. Use your own domain in both addresses.
-
-1. In Polar production, create a $5 a month product. Put its ID in `POLAR_LIVE_PRODUCT_ID`.
-2. Create a Checkout Link for that product only. Set its success URL to `https://presslinemcp.com/?checkout=success&checkout_id={CHECKOUT_ID}`. Do not add a free trial unless you want trial accounts to send.
-3. Add a webhook to `https://presslinemcp.com/api/webhooks/polar` in Raw format. Select API version `2026-10` and every `subscription.*` event. Copy its `whsec_` secret as it is.
-4. Set the two production secrets. Leave the `POLAR_SANDBOX_` settings as they are.
-
-   ```sh
-   npx wrangler secret put POLAR_LIVE_CHECKOUT_LINK
-   npx wrangler secret put POLAR_LIVE_WEBHOOK_SECRET
-   ```
-
-### Close signups again
-
-Delete the Checkout Link in Polar, because a link someone saved still takes payments. Then set `POLAR_ENV` back to `sandbox` and deploy. Leave the production product and secrets in place. Keys that already paid keep working, and their renewals and cancellations still arrive. An event belongs to the environment whose secret signed it, whatever `POLAR_ENV` says.
+To pause public signups with existing subscribers, switch only `STRIPE_ENV` back to `test`. Keep the live secrets, webhook and live prices in place so renewals and cancellations still reach existing subscriptions. Operator checkout requires test credentials and remains unavailable during this pause.
 
 ## Campaign attribution
 
@@ -90,7 +70,7 @@ In the EEA, the UK and Switzerland the browser keeps the ID only after the visit
 
 Paste the pixel ID into `X_PIXEL_ID` and deploy. Visitors then see a notice, and nothing loads from X until they choose Allow. A Global Privacy Control signal counts as a no.
 
-Create a Lead event and a Purchase event in X Events Manager and paste their IDs as well. Without them, the page falls back to the older `twq('track', ...)` call, which X may not count. The page view needs only the pixel ID. A purchase is reported only after Polar's webhook confirms a production payment.
+Create a Lead event and a Purchase event in X Events Manager and paste their IDs as well. Without them, the page falls back to the older `twq('track', ...)` call, which X may not count. The page view needs only the pixel ID. A purchase is reported only after Stripe's webhook confirms a production payment.
 
 The tag runs in a hidden frame at `/x-pixel`. X's script looks for email fields in its page and sends a hash of what it finds. The frame has no fields, so Kindle and waitlist addresses stay private. Do not move the tag into the landing page.
 
@@ -116,9 +96,9 @@ Send JSON bodies. Use `Authorization: Bearer <api_key>` on checkout and MCP call
 | POST /api/keys                | `{"kindle_email":"reader@kindle.com"}` returns a new key, the sender address to approve and four client configurations. `mode` can be `live` or `test`, and is always `test` while billing is closed. `visit_id` is optional |
 | POST /api/waitlist            | `{"email":"you@example.com"}`, with an optional `visit_id`                                                                                                                                                                   |
 | POST /api/track               | Optional `utm_*`, `ref` and `twclid` strings. Returns a `visit_id`                                                                                                                                                           |
-| POST /api/checkout            | Returns a checkout URL for the current key                                                                                                                                                                                   |
+| POST /api/checkout            | Returns a checkout URL for the current key. Pass `{"plan":"year"}` for annual billing or omit the body for monthly. MCP `configure` takes the same `plan` with `start_checkout: true`                                        |
 | GET /api/checkout/status      | `?checkout_id=ID` says whether the webhook has confirmed that checkout                                                                                                                                                       |
-| POST /api/webhooks/polar      | Raw signed Polar event                                                                                                                                                                                                       |
+| POST /api/webhooks/stripe     | Raw signed Stripe event                                                                                                                                                                                                      |
 | GET /api/admin/attribution    | `?days=30&tests=0`. Needs `Authorization: Bearer ADMIN_TOKEN`                                                                                                                                                                |
 | POST /api/admin/operator-keys | `{"kindle_email":"ADDRESS"}`. Needs `Authorization: Bearer ADMIN_TOKEN`                                                                                                                                                      |
 | GET /mcp                      | Stateless SSE connection, no queued server events                                                                                                                                                                            |

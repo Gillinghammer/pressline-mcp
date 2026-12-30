@@ -36,5 +36,7 @@ export interface EpubOptions extends ImageOptions {
   title?: string
   subtitle?: string
   issueLabel?: string
+  /** Selects a numbered daily edition with the first article as the lead. */
+  issueNumber?: number
   date?: Date
 }

@@ -1,7 +1,17 @@
 import { expect, test, vi } from 'vitest'
-import { unzlibSync } from 'fflate'
+import { strFromU8, unzipSync, unzlibSync } from 'fflate'
 import { extractUrl, markdownToArticle } from '../src/extract.js'
 import { fetchAndProcessImage, processImage } from '../src/images.js'
+import { prepareSend } from '../src/tools.js'
+
+const fromBase64 = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0))
+const pixel = fromBase64(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DQAAAEgQGALFXOsAAAAABJRU5ErkJggg==',
+)
+// Two frames of 3 by 2 pixels. The first is red, green, blue, then white, white, red.
+const animation = fromBase64(
+  'R0lGODlhAwACAIEAAP8AAAD/AAAA/////yH5BAQKAAAALAAAAAADAAIAAAgJAAEEEDBgAICAACH5BAQKAAAALAAAAAADAAIAAAgJAAcICAAggICAADs=',
+)
 
 test('URL extraction resolves links against the final page and retains metadata', async () => {
   const page =
@@ -53,16 +63,78 @@ test('redirects to local addresses, failed requests and oversized images are ski
 })
 
 test('PNG conversion preserves alpha and computes luminance', () => {
-  const png = Uint8Array.from(
-    atob(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DQAAAEgQGALFXOsAAAAABJRU5ErkJggg==',
-    ),
-    (c) => c.charCodeAt(0),
-  )
-  const image = processImage(png, '../test.jpg')!
+  const image = processImage(pixel, '../test.jpg')!
   expect(image.filename).toBe('test.png')
   expect(image.bytes[25]).toBe(4)
   expect([...unzlibSync(image.bytes.subarray(41, -16))]).toEqual([0, 76, 128])
+})
+
+test('a GIF becomes a gray PNG of its first frame', () => {
+  const scanlines = (gif: Uint8Array) => [
+    ...unzlibSync(processImage(gif, 'moving.gif')!.bytes.subarray(41, -16)),
+  ]
+  expect(scanlines(animation)).toEqual([0, 76, 150, 29, 0, 255, 255, 76])
+  // Nine rows, each 10 lighter than the last, stored out of order.
+  const interlaced =
+    'R0lGODdhAQAJAIMAAAAAAAoKChQUFB4eHigoKDIyMjw8PEZGRlBQUAAAAAAAAAAAAAAAAAAAAAAAAAAAACwAAAAAAQAJAAAIDQABBBAwgEABAwcQBAQAOw=='
+  expect(scanlines(fromBase64(interlaced)).filter((_, i) => i % 2)).toEqual([
+    0, 10, 20, 30, 40, 50, 60, 70, 80,
+  ])
+  expect(processImage(animation.subarray(0, 30), 'cut.gif')).toBeNull()
+})
+
+test('a post keeps every picture, with alt text and without file names as captions', async () => {
+  // Modeled on waitbutwhy.com and on Substack. Both link each picture, and a caption can be only a link.
+  const text = '<p>' + 'One sentence of a long post. '.repeat(20) + '</p>'
+  const page = `<html><head><title>Post</title></head><body><article>${text}
+    <p><a href="/up/Edge1.png"><img src="/up/Edge1.png" srcset="/up/Edge1-300x213.png 300w" alt="Edge1"></a></p>${text}
+    <p><img src="data:image/png;base64,AA" data-src="/up/lazy.png" alt="Two lines that cross in 1990"></p>${text}
+    <div id="attachment_1" class="wp-caption"><a href="/up/photo_634x330.jpg"><img src="/up/photo_634x330.jpg" alt="photo_634x330"></a><p class="wp-caption-text">Credit: A Person</p></div>${text}
+    <div id="attachment_2" class="wp-caption"><a href="/up/gif"><img src="/up/gif" alt=""></a><p class="wp-caption-text"><a href="https://source.example.org/">Source</a></p></div>${text}
+    <div class="captioned-image-container"><figure><a class="image-link" href="/up/chart.png"><div class="image2-inset"><picture><source type="image/webp" srcset="/up/chart.webp"><img src="/up/chart.png" alt=""></picture></div></a><figcaption class="image-caption"><a href="https://source.example.org/">A chart by someone else</a></figcaption></figure></div>${text}
+    <div class="gallery"><figure><img src="/up/left.png" alt="Left"><figcaption><a href="https://source.example.org/">One</a></figcaption></figure><figure><img src="/up/right.png" alt="Right"><figcaption><a href="https://source.example.org/">Two</a></figcaption></figure></div>${text}
+    </article></body></html>`
+  const jpeg = new Uint8Array(20)
+  jpeg.set([255, 216, 255])
+  jpeg.set([255, 217], 18)
+  const fetch = async (url: string) =>
+    new Response(
+      url.endsWith('.png')
+        ? pixel
+        : url.endsWith('.jpg')
+          ? jpeg
+          : url.endsWith('gif')
+            ? animation
+            : page,
+    )
+  const book = await prepareSend('send_url', { url: 'https://example.org/post' }, { fetch })
+  const files = unzipSync(book.bytes)
+  const chapter = strFromU8(files['OEBPS/article-01.xhtml'])
+  const pictures = [...chapter.matchAll(/<img src="([^"]*)" alt="([^"]*)"\/>/g)]
+  expect(pictures.map(([, src, alt]) => [src, alt])).toEqual([
+    ['images/article-01-1.png', 'Illustration'],
+    ['images/article-01-2.png', 'Two lines that cross in 1990'],
+    ['images/article-01-3.jpeg', 'Illustration'],
+    ['images/article-01-4.png', 'Illustration'],
+    ['images/article-01-5.png', 'Illustration'],
+    ['images/article-01-6.png', 'Left'],
+    ['images/article-01-7.png', 'Right'],
+  ])
+  const manifest = strFromU8(files['OEBPS/content.opf'])
+  for (const [, src] of pictures) {
+    expect(files['OEBPS/' + src].length).toBeGreaterThan(0)
+    expect(manifest).toContain(`href="${src}"`)
+  }
+  expect([...chapter.matchAll(/<figcaption>(.*?)<\/figcaption>/g)].map(([, text]) => text)).toEqual(
+    [
+      'Figure 1: Two lines that cross in 1990',
+      'Figure 2: Credit: A Person',
+      'Figure 3: <a href="https://source.example.org/">Source</a>',
+      'Figure 4: <a href="https://source.example.org/">A chart by someone else</a>',
+      'Figure 5: <a href="https://source.example.org/">One</a>',
+      'Figure 6: <a href="https://source.example.org/">Two</a>',
+    ],
+  )
 })
 
 test('SVG uses only static geometry and text', () => {

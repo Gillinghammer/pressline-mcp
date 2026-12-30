@@ -2,11 +2,11 @@
 
 Pressline is an MCP server that sends reading to your Kindle. Give your AI agent a link, a draft or a file. Pressline builds an EPUB with a cover and a linked table of contents, then emails it to your Send-to-Kindle address.
 
-You can run it two ways. Both use the same EPUB builder and the same six tools.
+You can run it two ways. Both use the same EPUB builder and the same eleven tools.
 
 |                 | Self-hosted                        | Hosted                                                                |
 | --------------- | ---------------------------------- | --------------------------------------------------------------------- |
-| Price           | $0, MIT license                    | $5 a month (billing opens soon, previews only until then)             |
+| Price           | $0, MIT license                    | $5 a month or $50 a year (billing opens soon, previews only until then)             |
 | Runs on         | Your computer, over stdio          | Cloudflare Workers, Streamable HTTP at `https://presslinemcp.com/mcp` |
 | Email           | Your SMTP, Resend or AgentMail     | Included                                                              |
 | Amazon approval | Approve your own sending address   | Approve `send@presslinemcp.com`                                       |
@@ -31,12 +31,16 @@ You can run it two ways. Both use the same EPUB builder and the same six tools.
 | ------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | `send_url`          | Fetches a public web page, extracts the article and sends it          | `url`, optional `title`                                                              |
 | `send_article`      | Sends Markdown or HTML                                                | `title`, `content`, optional `format`, `author`, `source`, `source_url`              |
+| `add_feed` / `remove_feed` | Follow or stop following a feed | `url` |
+| `list_feeds` | Show feeds, schedule and last issue | None |
+| `set_digest_schedule` | Choose when your daily newspaper arrives | `enabled`, `timezone`, optional `time` |
+| `send_digest_now` | Build an issue from new feed stories | Optional `dry_run` |
 | `send_digest`       | Binds 1 to 30 items into one edition, in order                        | `title`, `items` (each has a `url` or `content`), optional `subtitle`, `issue_label` |
 | `send_file`         | Sends PDF and EPUB unchanged. Wraps PNG, JPEG or static SVG in a book | `filename` and one of `base64_content` or `file_path`, optional `title`, `notes`     |
 | `list_recent_sends` | Lists sends and previews, newest first                                | optional `limit`, 1 to 100                                                           |
 | `configure`         | Shows or changes settings and returns the Amazon setup steps          | optional `kindle_email`, `provider`, `from_email`, `show_setup_guide`                |
 
-The four send tools also take `dry_run`. A dry run builds the edition and skips the email. Self-hosted servers accept `save_path`, which writes a copy to disk and never overwrites an existing file.
+The five send tools also take `dry_run`. A dry run builds the edition and skips the email. The four self-hosted tools for individual files, articles, links and custom digests accept `save_path`, which writes a copy to disk and never overwrites an existing file.
 
 `file_path`, `save_path`, `provider` and `from_email` are self-hosted only.
 
@@ -96,9 +100,23 @@ A new install uses the `dry_run` provider, so you can test it before setting up 
 
 Open the file in any EPUB reader. When you are ready to send, set up [email](#self-hosted-email) and [Amazon approval](#amazon-approval).
 
+### Daily newspaper
+
+Ask your MCP client to call `add_feed` with an RSS or Atom URL or a Substack home page. Use `list_feeds` to see the saved URLs and `remove_feed` to drop one. Try `send_digest_now` with `dry_run: true` to build a preview without advancing the issue number. Omit it to use your configured provider. A successful save to disk counts as an issue. Empty issues are skipped.
+
+Set the schedule through `set_digest_schedule`, for example `{"enabled":true,"time":"06:30","timezone":"America/New_York"}`. Time defaults to 06:00. Set enabled to false with the same timezone to stop. Feed URLs, schedule and issue history live in `~/.pressline/newspaper.json` (or under `PRESSLINE_HOME`).
+
+For self-hosting, run the following command from cron or launchd. This crontab example checks every five minutes. Use the absolute path to your installed binary and give cron the same Node PATH, home directory and provider environment as the MCP server.
+
+```cron
+*/5 * * * * /absolute/path/to/pressline-mcp digest --if-due
+```
+
+From a built checkout use `node packages/mcp-stdio/dist/index.js digest --if-due`. Hosted accounts use an hourly check, so delivery can be up to an hour after the selected time. Scheduled email requires an active subscription and a verified Kindle or an operator key with an approved test inbox.
+
 ## Hosted quickstart
 
-Hosted will cost $5 a month. **Billing is not open yet.** Until it opens, hosted keys build previews and never send email. Join the waitlist at [presslinemcp.com](https://presslinemcp.com/#waitlist), or [run it yourself](#self-hosted-quickstart) to send today.
+Hosted will cost $5 a month or $50 a year. **Billing is not open yet.** Until it opens, hosted keys build previews and never send email. Join the waitlist at [presslinemcp.com](https://presslinemcp.com/#waitlist), or [run it yourself](#self-hosted-quickstart) to send today.
 
 1. Open [presslinemcp.com](https://presslinemcp.com).
 2. Enter your Send-to-Kindle address and create an API key. The page shows the key once, so save it.
@@ -107,7 +125,7 @@ Hosted will cost $5 a month. **Billing is not open yet.** Until it opens, hosted
 
 When billing opens, three more steps turn on sending:
 
-1. Create a new key and choose Subscribe. A key made before billing opened stays a preview key.
+1. Create a new key and choose Subscribe for monthly billing. For annual billing, call hosted `configure` with `{"start_checkout":true,"plan":"year"}`. A key made before billing opened stays a preview key.
 2. [Approve the sender address](#amazon-approval), `send@presslinemcp.com`.
 3. Ask your agent to verify your Kindle. Pressline sends a 6 digit code to it, and you read the code back to your agent.
 
@@ -326,7 +344,7 @@ npx wrangler d1 create pressline-db
 - `FROM_EMAIL` and `FROM_NAME`: an address on a domain you have onboarded to [Cloudflare Email Sending](https://developers.cloudflare.com/email-service/)
 - `TEST_RECIPIENT_ALLOWLIST`: your own test inboxes, or an empty string. Only operator keys can send to them
 - `namespace_id` under `[[ratelimits]]`: numbers you do not use in another Worker
-- `POLAR_SANDBOX_PRODUCT_ID` and `POLAR_LIVE_PRODUCT_ID`: your own products, or empty strings until you have them
+- Set `STRIPE_PRICE_MONTHLY` and `STRIPE_PRICE_YEARLY` to your recurring price IDs. Keep `STRIPE_ENV` at `test` until ready to open checkout. Configure `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` as Worker secrets for the matching environment. Register `/api/webhooks/stripe` for Checkout completion, subscription creation, updates and deletion, and paid and failed invoices.
 - The operator name, contact address and policies in `src/legal.ts` and `src/page.ts`
 - `site` in `src/page.ts`: your own address, which link previews point to. `npm run share-card` redraws the image
 

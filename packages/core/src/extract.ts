@@ -114,6 +114,24 @@ export async function extractUrl(url: string, options: ImageOptions = {}): Promi
       .querySelector('meta[property="' + name + '"], meta[name="' + name + '"]')
       ?.getAttribute('content')
       ?.trim()
+  // Readability drops a box when most of its words are links, and a caption is often just a link to
+  // the source. It keeps figures, so name WordPress captions for what they are and take figures
+  // out of boxes that hold nothing else to read.
+  for (const box of doc.querySelectorAll('div.wp-caption')) {
+    const figure = doc.createElement('figure')
+    figure.append(...box.childNodes)
+    for (const text of figure.querySelectorAll('p.wp-caption-text')) {
+      const caption = doc.createElement('figcaption')
+      caption.append(...text.childNodes)
+      text.replaceWith(caption)
+    }
+    box.replaceWith(figure)
+  }
+  const words = (el: Element) => el.textContent?.replace(/\s+/g, '')
+  for (const box of doc.querySelectorAll('div:has(figure)')) {
+    const figures = Array.from(box.querySelectorAll('figure'))
+    if (words(box) === figures.map(words).join('')) box.replaceWith(...box.childNodes)
+  }
   // Linkedom has no location. Supply the final URL for Readability's relative link resolution.
   const clone = doc.cloneNode(true) as Document
   Object.defineProperties(clone, { baseURI: { value: page.url }, documentURI: { value: page.url } })

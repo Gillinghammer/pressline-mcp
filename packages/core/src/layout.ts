@@ -32,7 +32,7 @@ a { color: inherit; text-decoration: underline; overflow-wrap: anywhere; }
 blockquote { border-left: .18em solid; margin: 1em 0; padding-left: 1em; }
 .figure-block { margin: 1.3em 0; page-break-inside: avoid; break-inside: avoid; }
 img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
-.figure-block img { filter: grayscale(100%); }
+.figure-block img { filter: grayscale(100%); max-height: 85vh; }
 figcaption { margin-top: .45em; }
 .cover { width: 100%; }
 code,pre { font: .9em/1.4 monospace; white-space: pre-wrap; word-wrap: break-word; overflow-wrap: anywhere; }

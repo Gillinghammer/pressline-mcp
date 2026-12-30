@@ -23,17 +23,15 @@ FROM_NAME = "Pressline"
 TEST_RECIPIENT_ALLOWLIST = "grokbot-colin@agentmail.to"
 # Most emails the whole service sends in one UTC day.
 DAILY_SEND_LIMIT = "500"
-# "sandbox" is test mode: nobody can pay, and public keys only build previews. The steps for
-# "production" are in README.md. Checkout links and webhook secrets are set with
-# `wrangler secret put`, along with HASH_SECRET and ADMIN_TOKEN.
-POLAR_ENV = "sandbox"
-# The product in Polar production. Never put a sandbox value here.
-POLAR_LIVE_PRODUCT_ID = "f97ae21b-3861-404c-89c4-d291f465f486"
-POLAR_SANDBOX_PRODUCT_ID = "fd39e099-51a9-4a9b-b9f5-e89e99440aa3"
+# Public checkout is closed in test mode. Configure STRIPE_SECRET_KEY and
+# STRIPE_WEBHOOK_SECRET as Worker secrets. Replace both test prices before going live.
+STRIPE_ENV = "test"
+STRIPE_PRICE_MONTHLY = "price_1UsOF908WrQYH15ODzr1Jt3s"
+STRIPE_PRICE_YEARLY = "price_1UsOF908WrQYH15OJTsZALap"
 
 # Deletes expired rate limit counters once a day.
 [triggers]
-crons = ["17 4 * * *"]
+crons = ["17 4 * * *", "0 * * * *"]
 
 # Burst limits. Daily limits live in D1. A namespace_id must be unique within the account.
 [[ratelimits]]

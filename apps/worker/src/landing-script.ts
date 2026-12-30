@@ -85,6 +85,11 @@ export const clientScript = `
   }
 
   if (notice) {
+    /* Room for the notice below the page, so it never hides the footer or what has focus. */
+    new ResizeObserver(() => {
+      const room = notice.hidden ? 0 : notice.offsetHeight + 24
+      document.documentElement.style.setProperty('--notice', room + 'px')
+    }).observe(notice)
     if (choice === 'yes') loadPixel()
     notice.hidden = choice === 'yes' || choice === 'no'
     $$('[data-consent]').forEach((button) => {
@@ -120,7 +125,7 @@ export const clientScript = `
     }
   }
 
-  /* After checkout, wait for Polar to confirm. Only a confirmed real payment counts as a purchase. */
+  /* After checkout, wait for the server to confirm. Only a confirmed real payment counts as a purchase. */
   const paidNotice = $('#paid')
   const checkoutId = query.get('checkout_id')
   paidNotice.hidden = query.get('checkout') !== 'success'
@@ -131,7 +136,7 @@ export const clientScript = `
       if (result.active) {
         paidNotice.textContent = result.test
           ? 'Test payment confirmed. Test payments do not turn on sending.'
-          : 'Payment confirmed. Ask your agent to verify your Kindle, and then it can send.'
+          : 'Payment confirmed. Go back to the page with your key and finish the steps there.'
         const mark = 'pressline_paid_' + checkoutId
         if (!result.test && !recall(mark)) {
           if (choice === 'yes') keep(mark, 1)
@@ -144,144 +149,122 @@ export const clientScript = `
   }
   if (!paidNotice.hidden && checkoutId) confirmPurchase(12)
 
-  /* Specimen reader. Long chapters flow into CSS columns, one column per Kindle page. */
+  /* The Kindle turns its own pages. It stops when someone takes over and while it is out of sight. */
   const screen = $('.screen')
-  const chapters = $$('.book')
-  let chapter = 0
-  let leaf = 0
-  const pitch = () => {
-    const style = getComputedStyle(chapters[chapter])
-    return chapters[chapter].clientWidth + (parseFloat(style.columnGap) || 0)
+  const pages = $$('img', screen)
+  const play = $('#play')
+  const calm = matchMedia('(prefers-reduced-motion: reduce)')
+  let page = 0
+  let playing = false
+  let inView = false
+  let turning
+  const wait = () => {
+    clearTimeout(turning)
+    if (playing && inView && !document.hidden)
+      turning = setTimeout(() => turn(1), page < 2 ? 2000 : 3500)
   }
-  const leaves = () =>
-    chapter === 0 ? 1 : Math.max(1, Math.round(chapters[chapter].scrollWidth / pitch() + 0.1))
-  const leafOf = (el) =>
-    Math.max(0, Math.floor((el.getBoundingClientRect().left - chapters[chapter].getBoundingClientRect().left + 2) / pitch()))
-  function show(nextChapter, nextLeaf, target) {
-    chapters.forEach((el, i) => (el.hidden = i !== nextChapter))
-    chapter = nextChapter
-    screen.classList.toggle('cover-open', chapter === 0)
-    const total = leaves()
-    leaf = target ? leafOf(target) : nextLeaf < 0 ? total - 1 : Math.min(nextLeaf, total - 1)
-    chapters[chapter].style.transform = 'translateX(' + -leaf * pitch() + 'px)'
-    $('#folio-title').textContent = chapters[chapter].dataset.title
-    $('#folio-page').textContent = 'Page ' + (leaf + 1) + ' of ' + total
-    const figure = $('.figure-block', chapters[chapter])
-    const name =
-      ['cover', 'nav'][chapter] || (figure && leafOf(figure) === leaf ? 'figure' : 'article')
-    $$('.reader-tabs button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.open === name)))
-    $('.turn.back').disabled = chapter === 0
-    $('.turn.next').disabled = chapter === chapters.length - 1 && leaf === total - 1
+  const setPlaying = (on) => {
+    playing = on
+    play.setAttribute('aria-label', on ? 'Pause' : 'Play')
+    $('path', play).setAttribute('d', on ? 'M6.5 4 V16 M13.5 4 V16' : 'M6 3.5 L15.5 10 L6 16.5 Z')
+    wait()
   }
-  function turn(...args) {
-    screen.classList.remove('refresh')
-    void screen.offsetWidth
-    screen.classList.add('refresh')
-    show(...args)
+  async function turn(step) {
+    clearTimeout(turning)
+    page = (page + step + pages.length) % pages.length
+    const leaf = pages[page]
+    /* The old page stays up until the new picture is ready. */
+    await leaf.decode().catch(() => {})
+    if (leaf !== pages[page]) return
+    screen.classList.toggle('back', step < 0)
+    screen.classList.add('turned')
+    pages.forEach((other) => other.classList.toggle('open', other === leaf))
+    wait()
   }
-  const forward = () => {
-    if (leaf < leaves() - 1) turn(chapter, leaf + 1)
-    else if (chapter < chapters.length - 1) turn(chapter + 1, 0)
+  const turnByHand = async (step) => {
+    setPlaying(false)
+    await turn(step)
+    $('#page-status').textContent = pages[page].alt
   }
-  const back = () => {
-    if (leaf > 0) turn(chapter, leaf - 1)
-    else if (chapter > 0) turn(chapter - 1, -1)
+  $('#next').onclick = () => turnByHand(1)
+  $('#previous').onclick = () => turnByHand(-1)
+  screen.onclick = (event) => {
+    const box = screen.getBoundingClientRect()
+    turnByHand(event.clientX - box.left < box.width * 0.4 ? -1 : 1)
   }
-  $('.turn.next').onclick = forward
-  $('.turn.back').onclick = back
-  $('.reader').addEventListener('keydown', (event) => {
-    if (event.key === 'ArrowRight') forward()
-    else if (event.key === 'ArrowLeft') back()
-  })
-  const chapterOf = (id) => chapters.findIndex((el) => el.id === id)
-  $$('.reader-tabs button').forEach((button) => {
-    button.onclick = () => {
-      const name = button.dataset.open
-      if (name === 'figure') {
-        const figure = $('.book .figure-block')
-        turn(chapters.indexOf(figure.closest('.book')), 0, figure)
-      } else turn(chapterOf(name === 'article' ? 'book-article-01' : 'book-' + name), 0)
-    }
-  })
-  screen.addEventListener('click', (event) => {
-    const link = event.target.closest('.book a')
-    if (!link) {
-      const box = screen.getBoundingClientRect()
-      const side = (event.clientX - box.left) / box.width
-      if (event.detail && side > 0.6) forward()
-      else if (event.detail && side < 0.4) back()
-      return
-    }
-    event.preventDefault()
-    const target = document.getElementById(link.getAttribute('href').slice(1))
-    if (target) turn(chapters.indexOf(target.closest('.book')), 0, target)
-  })
-  addEventListener('resize', () => show(chapter, leaf))
-  show(0, 0)
+  $('.chin').onkeydown = (event) => {
+    if (event.key === 'ArrowRight') turnByHand(1)
+    else if (event.key === 'ArrowLeft') turnByHand(-1)
+  }
+  play.onclick = () => {
+    setPlaying(!playing)
+    if (playing) turn(1)
+  }
+  calm.onchange = () => calm.matches && setPlaying(false)
+  document.addEventListener('visibilitychange', wait)
+  new IntersectionObserver((entries) => {
+    inView = entries.at(-1).isIntersecting
+    wait()
+  }, { threshold: 0.25 }).observe(screen)
+  setPlaying(!calm.matches)
 
-  /* Copy buttons read the element named in data-copy. */
+  /* Copy buttons read the code next to them. */
   $$('[data-copy]').forEach((button) => {
-    const label = button.textContent
+    const label = button.firstChild
+    const report = $('#copy-status')
+    let timer
     button.onclick = async () => {
-      const source = document.getElementById(button.dataset.copy)
+      const source = $('pre, code', button.closest('.code, .paste'))
       try {
         await navigator.clipboard.writeText(source.textContent)
-        button.textContent = 'Copied'
+        label.data = 'Copied'
       } catch {
         getSelection().selectAllChildren(source)
-        button.textContent = 'Selected'
+        label.data = 'Selected'
       }
-      setTimeout(() => (button.textContent = label), 1600)
+      report.textContent = label.data
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        label.data = 'Copy'
+        report.textContent = ''
+      }, 1600)
     }
   })
 
-  /* Client configuration tabs. */
-  const setups = { hosted: data.hosted, self: data.self }
-  const where = {
-    claude_code: 'Run in your terminal',
-    claude_desktop: 'claude_desktop_config.json',
-    cursor: '~/.cursor/mcp.json',
-    codex: '~/.codex/config.toml',
+  /* Tabs for developers. The last one is for running it yourself. */
+  const showSetup = (root, client) =>
+    $$('[data-setup]', root).forEach((el) => (el.hidden = el.dataset.setup !== client))
+  const tabs = $$('[role=tab]')
+  const select = (tab) => {
+    const { client } = tab.dataset
+    const self = client === 'self'
+    tabs.forEach((other) => {
+      other.setAttribute('aria-selected', String(other === tab))
+      other.tabIndex = other === tab ? 0 : -1
+    })
+    $('#setup').setAttribute('aria-labelledby', tab.id)
+    $('#hosted').hidden = self
+    $('#self-hosted').hidden = !self
+    if (self) return
+    $('#client-name').textContent = tab.textContent
+    $('[data-only]').hidden = client !== $('[data-only]').dataset.only
+    showSetup($('#hosted'), client)
   }
-  const chosen = { host: 'hosted', client: 'claude_code' }
-  function renderSetup() {
-    for (const kind of ['host', 'client'])
-      $$('[data-' + kind + ']').forEach((tab) => {
-        const on = tab.dataset[kind] === chosen[kind]
-        tab.setAttribute('aria-selected', String(on))
-        tab.tabIndex = on ? 0 : -1
-        if (on && kind === 'client') $('#setup').setAttribute('aria-labelledby', tab.id)
-      })
-    $('#where').textContent = where[chosen.client]
-    $('#config').textContent = setups[chosen.host][chosen.client]
-    $('#hosted-note').hidden = chosen.host !== 'hosted'
-    $('#self-note').hidden = chosen.host !== 'self'
-  }
-  $$('[role=tablist]').forEach((list) => {
-    const tabs = $$('[role=tab]', list)
-    const select = (tab) => {
-      Object.assign(chosen, tab.dataset)
-      renderSetup()
+  tabs.forEach((tab, i) => {
+    tab.onclick = () => select(tab)
+    tab.onkeydown = (event) => {
+      const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: -1 }[event.key]
+      if (to === undefined) return
+      event.preventDefault()
+      const other = tabs.at(to % tabs.length)
+      other.focus()
+      select(other)
     }
-    tabs.forEach((tab, i) => {
-      tab.onclick = () => select(tab)
-      tab.onkeydown = (event) => {
-        const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key]
-        if (!step) return
-        event.preventDefault()
-        const next = tabs[(i + step + tabs.length) % tabs.length]
-        next.focus()
-        select(next)
-      }
-    })
   })
-  $$('[data-show]').forEach((link) => {
-    link.addEventListener('click', () => {
-      chosen.host = link.dataset.show
-      renderSetup()
-    })
-  })
-  renderSetup()
+  const picker = $('#client')
+  picker.onchange = () => showSetup($('#self-hosted'), picker.value)
+  /* Some browsers restore an earlier choice when the page reloads. */
+  picker.onchange()
 
   const teller = (el) => (text, error) => {
     el.textContent = text
@@ -289,7 +272,7 @@ export const clientScript = `
   }
 
   /* Waitlist, while billing is closed. */
-  const waitlist = $('#waitlist')
+  const waitlist = $('#waitlist-form')
   if (waitlist)
     waitlist.onsubmit = async (event) => {
       event.preventDefault()
@@ -302,7 +285,7 @@ export const clientScript = `
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email: waitlist.elements.email.value.trim(), visit_id: await visitId() }),
         })
-        if (response.status === 400) tell('Enter a valid email address.', true)
+        if (response.status === 400) tell('That does not look like an email address.', true)
         else if (response.status === 429) tell((await response.json()).error, true)
         else if (!response.ok) throw new Error()
         else {
@@ -310,34 +293,44 @@ export const clientScript = `
           tell('You are on the list.')
         }
       } catch {
-        tell('That did not go through. Check your connection and try again.', true)
+        tell('That did not go through. Check your internet connection and try again.', true)
       } finally {
         submit.disabled = false
       }
     }
 
-  /* Checkout for the key on this page. The tab opens at once, so popup blockers allow it. */
-  let apiKey = ''
-  $('#subscribe').onclick = async () => {
+  /* Checkout for the key and the plan on this page. The tab opens at once, so popup blockers allow it. */
+  let apiKey = 'YOUR_API_KEY'
+  const checkout = $('#issued-checkout')
+  const chosen = () => $(':checked', checkout)
+  /* A payment link for an earlier key or plan would charge for the wrong one. */
+  const resetCheckout = () => {
+    $('#subscribe').textContent = 'Subscribe for ' + chosen().dataset.price
+    $('#checkout-status').textContent = ''
+  }
+  if (checkout) checkout.onchange = resetCheckout
+  if (checkout) $('#subscribe').onclick = async () => {
     const tell = teller($('#checkout-status'))
     const tab = window.open('', '_blank')
     if (tab) tab.opener = null
-    tell('Opening checkout.')
+    tell('Opening the payment page.')
     const payingKey = apiKey
+    const plan = chosen().value
     try {
       const response = await fetch('/api/checkout', {
         method: 'POST',
-        headers: { Authorization: 'Bearer ' + payingKey },
+        headers: { Authorization: 'Bearer ' + payingKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ plan }),
       })
       const result = await response.json()
       if (!response.ok) throw new Error(result.error)
-      if (payingKey !== apiKey) {
+      if (payingKey !== apiKey || plan !== chosen().value) {
         if (tab) tab.close()
         return
       }
       if (tab) {
         tab.location = result.url
-        tell('Checkout is open in a new tab. Keep this page until you have saved your key.')
+        tell('The payment page is open in a new tab. Keep this page open until you have saved your key.')
         return
       }
       /* The popup was blocked. Never leave this page, because it holds the only copy of the key. */
@@ -345,23 +338,23 @@ export const clientScript = `
       link.href = result.url
       link.target = '_blank'
       link.rel = 'noopener'
-      link.textContent = 'Open checkout'
+      link.textContent = 'Open the payment page'
       tell('Save your key first. ')
       $('#checkout-status').append(link)
     } catch {
       if (tab) tab.close()
-      tell('Checkout did not open. Try again in a minute.', true)
+      tell('The payment page did not open. Try again in a minute.', true)
     }
   }
 
-  /* API key form. */
+  /* The form for a new key. */
   const form = $('#key-form')
   const say = teller($('#key-status'))
   form.onsubmit = async (event) => {
     event.preventDefault()
     const submit = $('button', form)
     submit.disabled = true
-    say('Creating your key.')
+    say('Getting your key.')
     try {
       const response = await fetch('/api/keys', {
         method: 'POST',
@@ -373,7 +366,7 @@ export const clientScript = `
         }),
       })
       if (response.status === 400) {
-        say('Enter a valid email address. Your Send-to-Kindle address ends in @kindle.com, and step 2 below shows where to find it.', true)
+        say('That does not look like an email address. Your Kindle’s address ends in @kindle.com.', true)
         return
       }
       if (response.status === 429) {
@@ -382,25 +375,42 @@ export const clientScript = `
       }
       if (!response.ok) throw new Error()
       const key = await response.json()
-      apiKey = key.api_key
-      /* A checkout link for an earlier key would pay for the wrong account. */
-      $('#checkout-status').textContent = ''
-      convert('SignUp', { conversion_id: crypto.randomUUID() })
-      setups.hosted = key.setup
-      chosen.host = 'hosted'
-      renderSetup()
-      $('#api-key').textContent = key.api_key
-      $('#issued').hidden = false
       const live = key.mode === 'live'
-      $('#issued-checkout').hidden = !live
+      convert('SignUp', { conversion_id: crypto.randomUUID() })
+      $$('#hosted .line span').forEach((word) => {
+        word.textContent = word.textContent.replace(apiKey, key.api_key)
+      })
+      apiKey = key.api_key
+      $('#key-hint').textContent = 'Your key is filled in. Treat it like a password.'
+      $('#api-key').textContent = apiKey
+      /* The boxes in step 3 that hold the key. */
+      $$('[data-prefix]').forEach((el) => {
+        el.textContent = el.dataset.prefix + apiKey
+        for (const part of el.parentNode.children) part.hidden = part.matches('.wait')
+      })
       $('#issued-preview').hidden = live
-      $('#sender').textContent = key.sender
-      say('Key created. The setup snippets now include it. This page shows the key once, so copy it before you leave.' + (key.note ? ' ' + key.note : ''))
+      $('#issued-note').textContent = key.note
+        ? 'That address does not end in @kindle.com, so we cannot send to it. Get another key with your Kindle’s own address.'
+        : ''
+      if (checkout) {
+        checkout.hidden = !live
+        resetCheckout()
+      }
+      say('')
+      $('#new-key').hidden = true
+      $('#issued').hidden = false
+      $('#issued-title').focus()
     } catch {
-      say('The key was not created. Check your connection and try again.', true)
+      say('That did not work. Check your internet connection and try again.', true)
     } finally {
       submit.disabled = false
     }
+  }
+  /* The last key stays in the snippets until a new one replaces it. */
+  $('#another-key').onclick = () => {
+    $('#issued').hidden = true
+    $('#new-key').hidden = false
+    form.elements.kindle_email.focus()
   }
 })()
 `

@@ -2,6 +2,7 @@ import { strToU8, zipSync, type Zippable } from 'fflate'
 import { renderBody, webUrl } from './body.js'
 import { processImage } from './images.js'
 import { cover, declaration, numberLabel, page, styles, xml } from './layout.js'
+import { newspaperCover } from './newspaper.js'
 import type { Article, Design, EpubOptions, ImageAsset } from './types.js'
 
 type Entry = { href: string; title: string; children?: Entry[] }
@@ -47,7 +48,11 @@ function readableDate(value?: string) {
 
 async function build(articles: Article[], options: EpubOptions, design?: ImageAsset) {
   if (!articles.length) throw new Error('An edition needs at least one article')
-  const title = options.title || (articles.length === 1 ? articles[0].title : 'Pressline Digest')
+  const { issueNumber } = options
+  const daily = issueNumber !== undefined
+  const title =
+    options.title ||
+    (daily ? 'Morning Reading' : articles.length === 1 ? articles[0].title : 'Pressline Digest')
   const date = options.date ?? new Date()
   const issue =
     options.issueLabel ||
@@ -100,23 +105,26 @@ async function build(articles: Article[], options: EpubOptions, design?: ImageAs
   add('styles.css', styles, 'text/css')
   add(
     'images/cover.svg',
-    cover(title, options.subtitle || subtitle, issue, contents),
+    daily
+      ? newspaperCover(title, date, issueNumber, articles)
+      : cover(title, options.subtitle || subtitle, issue, contents),
     'image/svg+xml',
     'cover-image',
   )
   chapter('cover.xhtml', 'Cover', `<img class="cover" src="images/cover.svg" alt="${xml(title)}"/>`)
-  chapter(
-    'intro.xhtml',
-    title,
-    `<header><p class="source">Pressline • ${xml(issue)}</p><h1>${xml(title)}</h1>
+  if (!daily)
+    chapter(
+      'intro.xhtml',
+      title,
+      `<header><p class="source">Pressline • ${xml(issue)}</p><h1>${xml(title)}</h1>
 <p>${date.toISOString().slice(0, 10)}</p><p>${xml(sources)}</p></header>
 <h2>Edition note</h2><p>This offline edition aims to retain the original text, citations, and figures.
 Where static images are available, dynamic graphics are adapted to grayscale figures.
 Follow the links to the web editions for interactive graphics and the latest revisions.</p>`,
-  )
+    )
   // Bound retained assets across the entire edition, including multi-page digests.
   const budget = { remaining: 12 * 1024 * 1024, attempts: 48 }
-  const entries: Entry[] = [{ href: 'intro.xhtml', title: 'Edition note' }]
+  const entries: Entry[] = daily ? [] : [{ href: 'intro.xhtml', title: 'Edition note' }]
   for (const [index, article] of articles.entries()) {
     const name = 'article-' + numberLabel(index + 1)
     const href = name + '.xhtml'
@@ -142,13 +150,18 @@ ${url ? '<a href="' + xml(url) + '">Read the original publication online</a>' : 
       })),
     })
   }
-  const { nav, ncx } = navigation(entries, title, uid)
-  add('nav.xhtml', nav, 'application/xhtml+xml', 'nav')
+  const libraryTitle = daily
+    ? title + ' · No. ' + issueNumber + ' · ' + date.toISOString().slice(0, 10)
+    : title
+  const { nav, ncx } = navigation(entries, libraryTitle, uid)
+  add('nav.xhtml', nav, 'application/xhtml+xml', 'nav', daily)
+  // The daily issue opens directly onto its linked contents after the cover.
+  if (daily) spine.splice(1, 0, spine.pop()!)
   add('toc.ncx', ncx, 'application/x-dtbncx+xml')
   files['OEBPS/content.opf'] = strToU8(`${declaration}
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-<dc:identifier id="uid">${uid}</dc:identifier><dc:title>${xml(title)}</dc:title><dc:language>en</dc:language><dc:creator>${xml(creator)}</dc:creator>
+<dc:identifier id="uid">${uid}</dc:identifier><dc:title>${xml(libraryTitle)}</dc:title><dc:language>en</dc:language><dc:creator>${xml(creator)}</dc:creator>
 <meta name="cover" content="cover-image"/>
 <meta property="dcterms:modified">${date.toISOString().slice(0, 19)}Z</meta>
 </metadata><manifest>${manifest.join('\n')}</manifest><spine toc="ncx">${spine.join('\n')}</spine></package>`)

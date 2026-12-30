@@ -41,6 +41,18 @@ function wrap(parts: Fragment[], tag: string, block: boolean, attrs = '') {
   return result
 }
 
+/** True for alt text that only repeats the file name, such as "Screen Shot 2015-01-21 at 12.59". */
+function namesFile(alt: string, src: string) {
+  const plain = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+  let file = src.split(/[?#]/)[0].split('/').pop()!
+  try {
+    file = decodeURIComponent(file)
+  } catch {
+    /* keep the encoded name */
+  }
+  return plain(file).startsWith(plain(alt))
+}
+
 /** Elements a book leaves out, along with everything inside them. */
 export const unprintable = 'script,style,iframe,noscript,object,embed,template,form,head,button'
 
@@ -132,12 +144,20 @@ export async function renderBody(
     if (tag === 'figcaption' && el.parentElement?.querySelector('img')) return []
     if (tag === 'img') {
       const path = paths.get(el)
-      const alt = el.getAttribute('alt') || ''
-      const caption =
-        el.closest('figure')?.querySelector('figcaption')?.textContent || alt || 'Illustration'
-      if (!path) return [{ html: xml(caption) }]
+      const alt = el.getAttribute('alt')?.trim() || ''
+      const fileName = !!alt && namesFile(alt, el.getAttribute('src') || '')
+      const figcaption = el.closest('figure')?.querySelector('figcaption')
+      let caption = fileName ? '' : xml(alt)
+      if (figcaption?.textContent?.trim())
+        caption = Array.from(figcaption.childNodes)
+          .flatMap(render)
+          .map((p) => p.html)
+          .join('')
+      if (!path) return [{ html: caption || 'Illustration' }]
+      // A file name with a number in it, such as IMG_2041, says nothing about the picture.
+      const description = (fileName && /\d/.test(alt) ? '' : alt) || 'Illustration'
       return block(
-        `<figure class="figure-block"><img src="${path}" alt="${xml(alt)}"/><figcaption>Figure ${++count}: ${xml(caption)}</figcaption></figure>`,
+        `<figure class="figure-block"><img src="${path}" alt="${xml(description)}"/>${caption && `<figcaption>Figure ${++count}: ${caption}</figcaption>`}</figure>`,
       )
     }
     if (tag === 'a') {

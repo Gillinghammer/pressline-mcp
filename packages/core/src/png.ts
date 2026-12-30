@@ -32,6 +32,21 @@ function paeth(left: number, up: number, corner: number) {
   return a <= b && a <= c ? left : b <= c ? up : corner
 }
 
+/** Packs 8-bit scanlines, each led by its filter byte. Color type 0 is gray and 4 is gray with alpha. */
+export function encodePng(width: number, height: number, colorType: 0 | 4, scanlines: Uint8Array) {
+  const header = new Uint8Array(13)
+  const view = new DataView(header.buffer)
+  view.setUint32(0, width)
+  view.setUint32(4, height)
+  header.set([8, colorType], 8)
+  return concat([
+    Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10),
+    chunk('IHDR', header),
+    chunk('IDAT', zlibSync(scanlines)),
+    chunk('IEND', new Uint8Array()),
+  ])
+}
+
 // Convert ordinary non-interlaced 8-bit RGB(A) PNGs. Preserve indexed,
 // transparent-key, high precision and large files for device-side rendering.
 export function grayscalePng(bytes: Uint8Array) {
@@ -95,12 +110,5 @@ export function grayscalePng(bytes: Uint8Array) {
       if (channels === 4) gray[out++] = raw[i + 3]
     }
   }
-  const header = bytes.slice(16, 29)
-  header[9] = channels === 4 ? 4 : 0
-  return concat([
-    bytes.subarray(0, 8),
-    chunk('IHDR', header),
-    chunk('IDAT', zlibSync(gray)),
-    chunk('IEND', new Uint8Array()),
-  ])
+  return encodePng(width, height, channels === 4 ? 4 : 0, gray)
 }

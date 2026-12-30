@@ -1,7 +1,7 @@
 import { it, expect, vi, afterEach } from 'vitest'
 import { DOMParser } from '@xmldom/xmldom'
 import { strFromU8, unzipSync } from 'fflate'
-import { prepareSend, deliver } from '../src/index.js'
+import { prepareSend, deliver, buildDigestEpub, markdownToArticle } from '../src/index.js'
 
 const first = { title: 'A & B', content: '## First & last\n\n2 < 3 & 4\n\n`a < b`' }
 const second = {
@@ -88,4 +88,33 @@ it('credits the author and describes a single article on the cover', async () =>
   const cover = strFromU8(files['OEBPS/images/cover.svg'])
   expect(cover).toContain('By Ada Lovelace')
   expect(cover).toContain('1 ARTICLE /')
+})
+
+it('opens a daily issue with a dated lead story, then linked contents and articles', async () => {
+  const lead = markdownToArticle({ title: 'A & B', content: 'New science & research.' })
+  const next = markdownToArticle({ title: 'Second', content: 'Another story.' })
+  const files = unzipSync(
+    await buildDigestEpub([lead, next], {
+      date: new Date('2026-12-30T00:00:00Z'),
+      issueNumber: 37,
+    }),
+  )
+  const svg = strFromU8(files['OEBPS/images/cover.svg'])
+  expect(svg).toContain('Morning Reading')
+  expect(svg).toContain('December 30, 2026')
+  expect(svg).toContain('No. 37')
+  expect(svg).toContain('A &amp; B')
+  expect(svg).toContain('New science &amp; research.')
+  const opf = new DOMParser().parseFromString(
+    strFromU8(files['OEBPS/content.opf']),
+    'application/xml',
+  )
+  const manifest = Array.from(opf.getElementsByTagName('item'))
+  const spine = Array.from(opf.getElementsByTagName('itemref'), (ref) =>
+    manifest
+      .find((item) => item.getAttribute('id') === ref.getAttribute('idref'))
+      ?.getAttribute('href'),
+  )
+  expect(spine).toEqual(['cover.xhtml', 'nav.xhtml', 'article-01.xhtml', 'article-02.xhtml'])
+  expect(strFromU8(files['OEBPS/nav.xhtml'])).toContain('article-02.xhtml')
 })
