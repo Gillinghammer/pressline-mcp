@@ -1,3 +1,4 @@
+import { oauth } from './oauth.js'
 import { z } from 'zod'
 import { admin } from './admin.js'
 import { note, track, visitId } from './attribution.js'
@@ -79,10 +80,12 @@ async function joinWaitlist(request: Request, env: Env) {
 }
 
 // Claude's guide to connectors warns that a strict Origin check can turn its own requests away. Only
-// /mcp lets these through, and it still needs a key.
+// /mcp lets these through, and it still requires a bearer token.
 const claude = /^https:\/\/(?:[\w-]+\.)*(?:claude\.ai|claude\.com|anthropic\.com)$/
 
-async function route(request: Request, env: Env) {
+async function route(request: Request, env: Env, ctx: ExecutionContext) {
+  const response = await oauth(request, env, ctx)
+  if (response) return response
   const { origin, hostname, pathname, search } = new URL(request.url)
   const source = request.headers.get('Origin')
   if (source && source !== origin && !(pathname === '/mcp' && claude.test(source)))
@@ -148,7 +151,15 @@ async function route(request: Request, env: Env) {
       if (!user)
         return Response.json(
           { error: 'Unauthorized' },
-          { status: 401, headers: { 'WWW-Authenticate': 'Bearer' } },
+          {
+            status: 401,
+            headers: {
+              'WWW-Authenticate':
+                pathname === '/mcp'
+                  ? `Bearer realm="pressline", resource_metadata="${origin}/.well-known/oauth-protected-resource"`
+                  : 'Bearer',
+            },
+          },
         )
       const burst = await env.RATE_KEY?.limit({ key: user.id })
       if (burst && !burst.success)
@@ -166,9 +177,9 @@ async function route(request: Request, env: Env) {
 }
 
 export default {
-  async fetch(request: Request, env: Env) {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext) {
     try {
-      return await route(request, env)
+      return await route(request, env, ctx)
     } catch (error) {
       if (error instanceof HttpError) return json({ error: error.message }, error.status)
       if (error instanceof SyntaxError || error instanceof z.ZodError)
@@ -179,6 +190,7 @@ export default {
   },
   async scheduled(event: { cron: string; scheduledTime: number } | null, env: Env) {
     if (event?.cron === '0 * * * *') return runScheduled(env, new Date(event.scheduledTime))
+    await env.DB.prepare('DELETE FROM oauth_consent WHERE expires_ms<?').bind(Date.now()).run()
     await env.DB.prepare('DELETE FROM counters WHERE expires_ms<?').bind(Date.now()).run()
   },
 }

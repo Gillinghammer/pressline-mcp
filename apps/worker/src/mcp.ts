@@ -13,10 +13,34 @@ import { z } from 'zod'
 import { note } from './attribution.js'
 import { billingClosed, checkout, checkoutPlan, selling } from './billing.js'
 import { HttpError, json, type EmailSender, type Env, type User } from './env.js'
-import { accountLimits, bodyLimit, DAY, network, readText, reserveSend, take } from './limits.js'
+import {
+  accountLimits,
+  bodyLimit,
+  DAY,
+  network,
+  readText,
+  reservePreviewTest,
+  reserveSend,
+  take,
+} from './limits.js'
 import { checkCode, issueCode, isVerified } from './verify.js'
+import {
+  allowedTestRecipient,
+  checkoutInput,
+  emptyInput,
+  instructions,
+  isKindle,
+  isTestInbox,
+  kindleEmail,
+  onboardingTools,
+  saveAddress,
+  setupKindle,
+  setupState,
+} from './onboarding.js'
 
-const tools = structuredClone(toolDefinitions)
+export { isTestInbox, kindleEmail }
+
+const tools = [...structuredClone(toolDefinitions), ...onboardingTools]
 for (const tool of tools) {
   const properties = tool.inputSchema.properties as Record<string, unknown>
   delete properties.file_path
@@ -78,20 +102,8 @@ export function sender(env: Env) {
   return fromEmail(env)
 }
 
-// Any valid address works for previews. Real sends also need to pass refusal().
-export const kindleEmail = z.email().max(254).toLowerCase()
-
-const isKindle = (email: string) => /@(?:free\.)?kindle\.com$/i.test(email)
-
-export const isTestInbox = (email: string, env: Env) =>
-  (env.TEST_RECIPIENT_ALLOWLIST ?? '')
-    .split(',')
-    .map((entry) => entry.trim().toLowerCase())
-    .filter(Boolean)
-    .includes(email.toLowerCase())
-
 export function kindleNote(email: string) {
-  return isKindle(email)
+  return !email || isKindle(email)
     ? undefined
     : `${email} is not an @kindle.com or @free.kindle.com address, so it only works for dry_run previews. To receive editions, use the address ending in @kindle.com from your Amazon document settings.`
 }
@@ -99,6 +111,7 @@ export function kindleNote(email: string) {
 /** Says why this account cannot email its current address, or returns null when it can. */
 async function refusal(env: Env, user: User) {
   const email = user.kindle_email
+  if (!email) return 'Save your Send-to-Kindle address with setup_kindle first.'
   if (user.access === 'operator')
     return isTestInbox(email, env)
       ? null
@@ -108,7 +121,7 @@ async function refusal(env: Env, user: User) {
   if (!isKindle(email))
     return `Hosted delivery only sends to @kindle.com and @free.kindle.com addresses, and this account is set to ${email}. Use configure to set your Send-to-Kindle address, or set dry_run to true to preview with any address.`
   if (!(await isVerified(env, user.id, email)))
-    return `Confirm that ${email} is your Kindle first. Approve ${sender(env)} at Amazon, call configure with send_verification_code set to true, then call configure with the verification_code that arrives on the Kindle.`
+    return `Confirm that ${email} is your Kindle first. Call check_setup for the next step. For a 6 digit code instead, approve ${sender(env)} at Amazon, call configure with send_verification_code set to true, then call configure with the verification_code that arrives on the Kindle.`
   return null
 }
 
@@ -180,6 +193,12 @@ const deliverFile = (file: Attachment, options: DeliveryOptions | CloudflareOpti
 
 type Sent = { filename: string; size: number; provider: string; messageId?: string }
 
+async function checkoutLink(env: Env, user: User, plan: 'month' | 'year') {
+  const url = await checkout(env, user, plan)
+  await note(env, user.id, 'checkout')
+  return url
+}
+
 async function execute(
   name: string,
   args: Record<string, unknown>,
@@ -188,6 +207,15 @@ async function execute(
   net: string,
   scheduledAt?: Date,
 ) {
+  if (name === 'check_setup') {
+    emptyInput.parse(args)
+    return setupState(env, user, sender(env))
+  }
+  if (name === 'setup_kindle') return setupKindle(env, user, args, sender(env))
+  if (name === 'start_checkout') {
+    const { plan } = checkoutInput.parse(args)
+    return { checkout_url: await checkoutLink(env, user, plan) }
+  }
   if (['add_feed', 'remove_feed', 'list_feeds', 'set_digest_schedule'].includes(name)) {
     if (name === 'add_feed' && !(await take(env, 'feed', user.id, 30, DAY)))
       throw new ToolError('This key can add feeds 30 times a day.')
@@ -225,14 +253,7 @@ async function execute(
           .optional(),
       })
       .parse(args)
-    if (input.kindle_email && input.kindle_email !== user.kindle_email) {
-      if (!(await take(env, 'address', user.id, 5, DAY)))
-        throw new ToolError('This key can change its address 5 times a day. Try again tomorrow.')
-      await env.DB.prepare('UPDATE users SET kindle_email=? WHERE id=?')
-        .bind(input.kindle_email, user.id)
-        .run()
-      user = { ...user, kindle_email: input.kindle_email }
-    }
+    await saveAddress(env, user, input.kindle_email)
     const recipient = user.kindle_email
     if (
       input.verification_code &&
@@ -245,8 +266,7 @@ async function execute(
     const verified = await isVerified(env, user.id, recipient)
     let checkoutUrl: string | undefined
     if (input.start_checkout) {
-      checkoutUrl = await checkout(env, user, input.plan)
-      await note(env, user.id, 'checkout')
+      checkoutUrl = await checkoutLink(env, user, input.plan)
     }
     const address = sender(env)
     let verification: string | undefined
@@ -287,8 +307,15 @@ async function execute(
   ) {
     throw new ToolError('Use configure to update your Kindle address first.')
   }
-  const dry = user.mode === 'test' || args.dry_run === true
-  if (!dry) {
+  const testBook = name === 'send_test_book'
+  const dry = !testBook && (user.mode === 'test' || args.dry_run === true)
+  if (testBook) {
+    emptyInput.parse(args)
+    const state = await setupState(env, user, sender(env))
+    if (!allowedTestRecipient(env, user) || !state.confirmed_amazon_approval)
+      throw new ToolError(state.setup_next_step!)
+    if (!provider) throw new ToolError('Mail delivery is not configured.')
+  } else if (!dry) {
     const refused = await refusal(env, user)
     if (refused) throw new ToolError(refused)
     if (!provider) throw new ToolError('Mail delivery is not configured.')
@@ -303,6 +330,17 @@ async function execute(
     throw new ToolError(
       'Your network has reached its daily limit for previews. It resets at 00:00 UTC.',
     )
+  if (testBook) {
+    const file = await readable(() =>
+      prepareSend('send_article', {
+        title: 'Welcome to Pressline',
+        author: 'Pressline',
+        content:
+          'Hello from Pressline! If you can read this on your Kindle, your test book made it. Tell your assistant it arrived. Happy reading!',
+      }),
+    )
+    return dispatch(env, user, args, false, file, true)
+  }
   if (name === 'send_digest_now') {
     return withNewspaper(env, user.id, async (state, save) => {
       const now = scheduledAt ?? new Date()
@@ -327,10 +365,14 @@ async function dispatch(
   args: Record<string, unknown>,
   dry: boolean,
   file: Attachment,
+  testBook = false,
 ) {
   const provider = mailer(env)
   if (!dry) {
-    const refused = await reserveSend(env, user.id, user.access, user.kindle_email)
+    const refused =
+      testBook && user.access === 'preview'
+        ? await reservePreviewTest(env, user.id, user.kindle_email)
+        : await reserveSend(env, user.id, user.access, user.kindle_email)
     if (refused) throw new ToolError(refused)
   }
   const sent = await deliverFile(file, {
@@ -344,6 +386,13 @@ async function dispatch(
       ? { ...sent, note: 'Preview only. Nothing was emailed. ' + notPaid(env, user) }
       : sent
   try {
+    if (testBook)
+      await env.DB.prepare(
+        `UPDATE recipients SET test_sent_at=CURRENT_TIMESTAMP
+      WHERE user_id=? AND email=?`,
+      )
+        .bind(user.id, user.kindle_email)
+        .run()
     await env.DB.prepare(
       `INSERT INTO sends(user_id,title,filename,size,provider,message_id)
       VALUES(?,?,?,?,?,?)`,
@@ -402,6 +451,7 @@ export async function mcp(request: Request, user: User, env: Env) {
       return success({
         protocolVersion:
           typeof requested === 'string' && supported.includes(requested) ? requested : supported[0],
+        instructions: instructions(sender(env)),
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'pressline', version: '0.1.0' },
       })
@@ -416,6 +466,14 @@ export async function mcp(request: Request, user: User, env: Env) {
         .safeParse(params)
       if (!call.success || !tools.some((tool) => tool.name === call.data.name))
         return error(-32602, 'Invalid tool call')
+      // Keep the original result if the optional setup hint cannot be read after delivery.
+      const hint = async () => {
+        try {
+          return (await setupState(env, user, sender(env))).setup_next_step
+        } catch {
+          return null
+        }
+      }
       try {
         const result = await execute(
           call.data.name,
@@ -424,7 +482,12 @@ export async function mcp(request: Request, user: User, env: Env) {
           user,
           network(request),
         )
-        return success({ content: [{ type: 'text', text: JSON.stringify(result) }] })
+        const next = result && 'setup_next_step' in result ? null : await hint()
+        const array = Array.isArray(result)
+        const value = next && !array ? { ...result, setup_next_step: next } : result
+        const content = [{ type: 'text', text: JSON.stringify(value) }]
+        if (next && array) content.push({ type: 'text', text: next })
+        return success({ content })
       } catch (e) {
         const text =
           e instanceof ToolError || e instanceof HttpError
@@ -434,7 +497,10 @@ export async function mcp(request: Request, user: User, env: Env) {
               : 'Tool execution failed. Try again shortly.'
         if (!(e instanceof ToolError || e instanceof HttpError || e instanceof z.ZodError))
           console.error(e)
-        return success({ isError: true, content: [{ type: 'text', text }] })
+        const next = await hint()
+        const content = [{ type: 'text', text }]
+        if (next && !text.includes(next)) content.push({ type: 'text', text: next })
+        return success({ isError: true, content })
       }
     }
     default:

@@ -46,7 +46,7 @@ export async function sendDue(env: Env, now: Date, send: (user: User) => Promise
       try {
         if (!newspaperDue(JSON.parse(row.state), now)) continue
         const user = await scheduledUser(env, row.user_id)
-        if (user) await send(user)
+        if (user?.kindle_email) await send(user)
       } catch {
         console.warn('Scheduled newspaper skipped or failed')
       }

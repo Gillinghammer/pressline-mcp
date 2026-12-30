@@ -53,3 +53,8 @@ binding = "DB"
 database_name = "pressline-db"
 database_id = "e67fc423-2710-4c1b-a9b0-3f7e566bca9d"
 migrations_dir = "migrations"
+
+# OAuth clients, grants and tokens (namespace pressline-oauth).
+[[kv_namespaces]]
+binding = "OAUTH_KV"
+id = "5753522769f04c9f8827d787d6805386"

@@ -104,6 +104,34 @@ export const wholeService = (env: Env): Reservation => [
   serviceFull,
 ]
 
+const recipientLimit = (recipient: string): Reservation => [
+  'send-recipient',
+  recipient,
+  perRecipient,
+  DAY,
+  recipientFull,
+]
+
+export const previewTestLimit = 3
+
+// Claim the lifetime slot atomically, even when two connectors send at once.
+export async function reservePreviewTest(env: Env, userId: string, recipient: string) {
+  const slot = await env.DB.prepare(
+    `UPDATE users SET preview_tests=preview_tests+1
+    WHERE id=? AND kindle_email=? AND preview_tests<? RETURNING id`,
+  )
+    .bind(userId, recipient, previewTestLimit)
+    .first()
+  if (!slot)
+    return 'Free accounts can send up to 3 test books in total. Check your saved address or subscribe to send more.'
+  const refused = await reserve(env, [recipientLimit(recipient), wholeService(env)])
+  if (refused)
+    await env.DB.prepare('UPDATE users SET preview_tests=preview_tests-1 WHERE id=?')
+      .bind(userId)
+      .run()
+  return refused
+}
+
 /** Returns a message when a send must be refused. Run it just before handing over the email. */
 export function reserveSend(env: Env, userId: string, access: Access, recipient: string) {
   const { sendsPerHour, sendsPerDay, sendsPerMonth } = accountLimits[access]
@@ -130,7 +158,7 @@ export function reserveSend(env: Env, userId: string, access: Access, recipient:
       `This key can send ${sendsPerMonth} editions in 30 days.`,
     ],
     // Counted across accounts, so extra accounts do not buy extra mail to one address.
-    ['send-recipient', recipient, perRecipient, DAY, recipientFull],
+    recipientLimit(recipient),
     wholeService(env),
   ])
 }

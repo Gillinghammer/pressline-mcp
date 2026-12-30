@@ -17,6 +17,7 @@ export interface EmailSender {
 
 export interface Env {
   DB: D1Database
+  OAUTH_KV: KVNamespace
   EMAIL?: EmailSender
   FROM_EMAIL?: string
   FROM_NAME?: string

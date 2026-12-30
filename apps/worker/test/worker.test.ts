@@ -1,121 +1,12 @@
 import { readdirSync, readFileSync } from 'node:fs'
-import { DatabaseSync } from 'node:sqlite'
-import { createHmac } from 'node:crypto'
 import { afterEach, expect, it, vi } from 'vitest'
 import worker from '../src/index.js'
 import type { Env } from '../src/env.js'
 import { specimen } from '../src/specimen.js'
 import { fingerprint } from '../../../scripts/build-specimen.mjs'
+import { fixture } from './fixture.js'
 
-function fixture() {
-  const db = new DatabaseSync(':memory:')
-  const folder = new URL('../migrations/', import.meta.url)
-  for (const name of readdirSync(folder).sort())
-    db.exec(readFileSync(new URL(name, folder), 'utf8'))
-  const env = {
-    STRIPE_SECRET_KEY: 'sk_test_fixture',
-    STRIPE_WEBHOOK_SECRET: 'fixture-secret',
-    STRIPE_PRICE_MONTHLY: 'price_month',
-    STRIPE_PRICE_YEARLY: 'price_year',
-    HASH_SECRET: 'fixture-hash',
-    ADMIN_TOKEN: 'fixture-admin',
-    TEST_RECIPIENT_ALLOWLIST: 'inbox@agentmail.to',
-    RESEND_FROM_EMAIL: 'mail@example.org',
-    RESEND_API_KEY: 'fake',
-    DB: {
-      prepare(sql: string) {
-        const stmt = db.prepare(sql)
-        return {
-          bind(...values: (string | number | null)[]) {
-            return {
-              first: () => stmt.get(...values),
-              all: () => ({ results: stmt.all(...values) }),
-              run: () => stmt.run(...values),
-            }
-          },
-          run: () => stmt.run(),
-        }
-      },
-      batch: async (statements: { all: () => { results: unknown[] } }[]) =>
-        statements.map((stmt) => stmt.all()),
-    },
-  } as unknown as Env
-  const request = (path: string, body?: unknown, key = '', headers = {}) =>
-    worker.fetch(
-      new Request('https://example.com' + path, {
-        method: body === undefined ? 'GET' : 'POST',
-        headers: { Authorization: 'Bearer ' + key, ...headers },
-        body: JSON.stringify(body),
-      }),
-      env,
-    )
-  const issue = async (mode = 'test') => {
-    const response = await request('/api/keys', { kindle_email: 'reader@kindle.com', mode })
-    expect(response.status).toBe(201)
-    return (await response.json()).api_key
-  }
-  const call = async (key: string, name: string, args = {}) => {
-    const res = await request(
-      '/mcp',
-      { jsonrpc: '2.0', id: 0, method: 'tools/call', params: { name, arguments: args } },
-      key,
-    )
-    const { result } = await res.json()
-    return result.isError ? result : JSON.parse(result.content[0].text)
-  }
-  let events = 0
-  const stripe = (
-    object: object,
-    type = 'customer.subscription.created',
-    options: { secret?: string; created?: number; timestamp?: number; livemode?: boolean } = {},
-  ) => {
-    const timestamp = options.timestamp ?? Math.floor(Date.now() / 1000)
-    const event = {
-      type,
-      created: options.created ?? timestamp + ++events,
-      livemode: options.livemode ?? env.STRIPE_ENV === 'production',
-      data: { object },
-    }
-    const signature = createHmac('sha256', options.secret ?? env.STRIPE_WEBHOOK_SECRET!)
-      .update(timestamp + '.' + JSON.stringify(event))
-      .digest('hex')
-    return request('/api/webhooks/stripe', event, '', {
-      'Stripe-Signature': 't=' + timestamp + ',v1=' + '0'.repeat(64) + ',v1=' + signature,
-    })
-  }
-  const live = () => {
-    env.STRIPE_ENV = 'production'
-    env.STRIPE_SECRET_KEY = 'sk_live_fixture'
-    env.STRIPE_WEBHOOK_SECRET = 'live-fixture'
-    env.STRIPE_PRICE_MONTHLY = 'price_month'
-    env.STRIPE_PRICE_YEARLY = 'price_year'
-  }
-  const lastUser = () => String(db.prepare('SELECT id FROM users ORDER BY rowid DESC').get()?.id)
-  // A subscribed key with a verified Kindle, made the way production makes one.
-  const paid = async () => {
-    live()
-    const key = await issue('live')
-    const user_id = lastUser()
-    await stripe({
-      id: 'sub_' + user_id.replaceAll('-', ''),
-      items: { data: [{ price: { id: 'price_year' } }] },
-      status: 'active',
-      metadata: { user_id },
-    })
-    db.prepare(
-      "INSERT INTO recipients(user_id,email,verified_at) VALUES(?,'reader@kindle.com','now')",
-    ).run(user_id)
-    return key
-  }
-  const operator = async () => {
-    const body = { kindle_email: 'inbox@agentmail.to' }
-    const response = await request('/api/admin/operator-keys', body, 'fixture-admin')
-    expect(response.status).toBe(201)
-    return (await response.json()).api_key
-  }
-  return { db, env, request, issue, call, stripe, live, paid, operator, lastUser }
-}
-
+const amazon = 'https://www.amazon.com/hz/mycd/myx#/home/settings/pdoc'
 const pdf = { filename: 'read.pdf', base64_content: btoa('%PDF-test') }
 const mail = () => vi.fn<NonNullable<Env['EMAIL']>['send']>(async () => ({ messageId: 'cf-1' }))
 
@@ -123,7 +14,13 @@ afterEach(() => vi.unstubAllGlobals())
 
 it('authenticates MCP requests, advertises hosted tool schemas, and isolates history by key', async () => {
   const { db, issue, request, call } = fixture()
-  expect((await request('/mcp')).status).toBe(401)
+  for (const body of [undefined, { jsonrpc: '2.0', method: 'initialize', id: 1 }]) {
+    const response = await request('/mcp', body)
+    expect(response.status).toBe(401)
+    expect(response.headers.get('WWW-Authenticate')).toBe(
+      'Bearer realm="pressline", resource_metadata="https://example.com/.well-known/oauth-protected-resource"',
+    )
+  }
   expect((await request('/api/keys', { kindle_email: 'not-an-address' })).status).toBe(400)
   const key = await issue()
   expect(key).toMatch(/^pl_test_/)
@@ -139,6 +36,10 @@ it('authenticates MCP requests, advertises hosted tool schemas, and isolates his
   ).result.tools
   expect(tools.map((tool: { name: string }) => tool.name)).toEqual(
     expect.arrayContaining([
+      'check_setup',
+      'setup_kindle',
+      'send_test_book',
+      'start_checkout',
       'add_feed',
       'remove_feed',
       'list_feeds',
@@ -260,8 +161,15 @@ it('opens real billing from configuration alone and refuses sandbox settings', a
   expect(await call(key, 'configure', { start_checkout: true, plan: 'year' })).toMatchObject({
     checkout_url: url,
   })
+  expect(await call(key, 'start_checkout')).toMatchObject({ checkout_url: url })
+  expect(await call(key, 'start_checkout', { plan: 'year' })).toMatchObject({ checkout_url: url })
+  expect((await call(key, 'start_checkout', { plan: 'week' })).isError).toBe(true)
+  expect((await call(await issue(), 'start_checkout')).isError).toBe(true)
+  expect(forms.every((form) => form.get('client_reference_id') === user)).toBe(true)
   expect(forms.slice(1).map((form) => form.get('line_items[0][price]'))).toEqual([
     'price_year',
+    'price_year',
+    'price_month',
     'price_year',
   ])
   delete env.HASH_SECRET
@@ -503,8 +411,12 @@ it('negotiates MCP over JSON, tracks visits and previews all document types', as
     )
     const rpc = await response.json()
     expect(rpc.id).toBe('r1')
-    if (method === 'initialize') expect(rpc.result.protocolVersion).toBe('2025-06-18')
-    else expect(rpc.result).toEqual({})
+    if (method === 'initialize') {
+      expect(rpc.result.protocolVersion).toBe('2025-06-18')
+      expect(rpc.result.instructions).toContain('check_setup')
+      expect(rpc.result.instructions).toContain(amazon)
+      expect(rpc.result.instructions).not.toMatch(/\bMCP\b|endpoint|API key|—/i)
+    } else expect(rpc.result).toEqual({})
   }
   expect((await request('/api/track', { utm_medium: 'test', ref: 'hn' })).status).toBe(200)
   expect({ ...db.prepare('SELECT utm_medium,ref FROM utm_visits').get() }).toEqual({
@@ -841,6 +753,7 @@ it('tells the agent what went wrong', async () => {
   expect(invalid.content[0].text).toContain('content')
   const pdf = await call(key, 'send_file', { filename: 'x.pdf', base64_content: btoa('nope') })
   expect(pdf.content[0].text).toBe('File header does not match extension')
+  expect(pdf.content[1].text).toContain(amazon)
   db.close()
 })
 
@@ -1006,5 +919,140 @@ it('schedules only eligible newspapers once and preserves stories on preview or 
   expect(await call(reader, 'remove_feed', { url: 'https://news.substack.com' })).toMatchObject({
     feeds: [],
   })
+  db.close()
+})
+
+it('guides a reader from a blank account through delivery and confirms only that address', async () => {
+  const { db, env, issue, call, request } = fixture()
+  const key = await issue()
+  db.prepare("UPDATE users SET kindle_email=''").run()
+  const send = mail()
+  env.EMAIL = { send }
+  const first = await call(key, 'check_setup')
+  expect(first).toMatchObject({
+    kindle_email: null,
+    setup_complete: false,
+    setup_next_step: expect.stringContaining(amazon),
+  })
+  expect((await call(key, 'configure')).setup_next_step).toBe(first.setup_next_step)
+  const history = await request(
+    '/mcp',
+    {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'list_recent_sends' },
+    },
+    key,
+  )
+  const { result } = await history.json()
+  expect(JSON.parse(result.content[0].text)).toEqual([])
+  expect(result.content[1].text).toContain(first.setup_next_step)
+  expect((await call(key, 'send_test_book')).isError).toBe(true)
+  const saved = await call(key, 'setup_kindle', { kindle_email: 'Book@free.kindle.com' })
+  expect(saved.kindle_email).toBe('book@free.kindle.com')
+  expect(saved.setup_next_step).toContain(amazon)
+  expect(saved.setup_next_step).toContain('send@presslinemcp.com')
+  expect((await call(key, 'send_test_book')).isError).toBe(true)
+  await call(key, 'setup_kindle', { confirmed_amazon_approval: true })
+  expect((await call(key, 'setup_kindle', { arrived: true })).isError).toBe(true)
+  expect((await call(key, 'send_test_book', { kindle_email: 'other@kindle.com' })).isError).toBe(
+    true,
+  )
+  expect(send).not.toHaveBeenCalled()
+  const book = await call(key, 'send_test_book')
+  expect(book).toMatchObject({
+    provider: 'cloudflare',
+    setup_next_step: expect.stringMatching(/arriv/i),
+  })
+  const message = send.mock.lastCall![0]
+  expect(message.to).toBe(saved.kindle_email)
+  const attachment = message.attachments![0]
+  expect(attachment.type).toBe('application/epub+zip')
+  expect([...(attachment.content as Uint8Array).subarray(0, 4)]).toEqual([80, 75, 3, 4])
+  expect(await call(key, 'list_recent_sends')).toMatchObject([{ filename: attachment.filename }])
+  expect(await call(key, 'check_setup')).toMatchObject({ test_sent: true, setup_complete: false })
+  expect(await call(key, 'setup_kindle', { arrived: true })).toMatchObject({
+    setup_complete: true,
+    kindle_verified: true,
+  })
+  expect(await call(key, 'configure')).not.toHaveProperty('setup_next_step')
+  await call(key, 'configure', { kindle_email: 'another@kindle.com' })
+  expect(await call(key, 'check_setup')).toMatchObject({
+    confirmed_amazon_approval: false,
+    test_sent: false,
+    kindle_verified: false,
+    setup_complete: false,
+  })
+  db.close()
+})
+
+it('shares three lifetime preview test books across addresses and concurrent calls', async () => {
+  const { db, env, issue, call } = fixture()
+  const key = await issue()
+  const send = mail()
+  env.EMAIL = { send }
+  const approve = (kindle_email: string) =>
+    call(key, 'setup_kindle', { kindle_email, confirmed_amazon_approval: true })
+  await approve('a@kindle.com.example.org')
+  expect((await call(key, 'send_test_book')).isError).toBe(true)
+  expect(send).not.toHaveBeenCalled()
+  await approve('inbox@agentmail.to')
+  expect((await call(key, 'send_test_book')).provider).toBe('cloudflare')
+  expect(send.mock.lastCall![0].to).toBe('inbox@agentmail.to')
+  await approve('reader@kindle.com')
+  const results = await Promise.all(Array.from({ length: 5 }, () => call(key, 'send_test_book')))
+  expect(results.filter((book) => book.provider === 'cloudflare')).toHaveLength(2)
+  db.prepare('DELETE FROM counters').run()
+  expect((await call(key, 'send_test_book')).isError).toBe(true)
+  expect(send).toHaveBeenCalledTimes(3)
+  expect(await call(key, 'list_recent_sends')).toHaveLength(3)
+  db.close()
+})
+
+it('charges preview test books to the same network budget as ordinary previews', async () => {
+  const { db, env, issue, call } = fixture()
+  const key = await issue()
+  const send = mail()
+  env.EMAIL = { send }
+  await call(key, 'setup_kindle', { confirmed_amazon_approval: true })
+  await call(key, 'send_test_book')
+  const other = await issue()
+  await call(other, 'send_file', pdf)
+  expect(
+    db.prepare("SELECT count FROM counters WHERE bucket LIKE 'build-net:%'").get()?.count,
+  ).toBe(2)
+  db.prepare("UPDATE counters SET count=60 WHERE bucket LIKE 'build-net:%'").run()
+  expect((await call(key, 'send_test_book')).isError).toBe(true)
+  expect(send).toHaveBeenCalledTimes(1)
+  db.close()
+})
+
+it('uses regular send quotas and recipient rules for paid and operator test books', async () => {
+  const { db, env, call, paid, operator } = fixture()
+  const send = mail()
+  env.EMAIL = { send }
+  const key = await paid()
+  await call(key, 'setup_kindle', {
+    kindle_email: 'new@kindle.com',
+    confirmed_amazon_approval: true,
+  })
+  for (let count = 0; count < 4; count++)
+    expect((await call(key, 'send_test_book')).provider).toBe('cloudflare')
+  expect((await call(key, 'send_file', pdf)).isError).toBe(true)
+  await call(key, 'setup_kindle', { arrived: true })
+  for (let count = 0; count < 6; count++)
+    expect((await call(key, 'send_file', pdf)).provider).toBe('cloudflare')
+  expect((await call(key, 'send_test_book')).isError).toBe(true)
+  expect(send).toHaveBeenCalledTimes(10)
+  const admin = await operator()
+  await call(admin, 'setup_kindle', { confirmed_amazon_approval: true })
+  expect((await call(admin, 'send_test_book')).provider).toBe('cloudflare')
+  await call(admin, 'setup_kindle', {
+    kindle_email: 'reader@kindle.com',
+    confirmed_amazon_approval: true,
+  })
+  expect((await call(admin, 'send_test_book')).isError).toBe(true)
+  expect(send).toHaveBeenCalledTimes(11)
   db.close()
 })

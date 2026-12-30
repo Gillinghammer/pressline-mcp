@@ -6,6 +6,7 @@ const minutes = 60
 const maxAttempts = 5
 
 export async function isVerified(env: Env, userId: string, email: string) {
+  if (!email) return false
   const row = await env.DB.prepare(
     'SELECT 1 AS ok FROM recipients WHERE user_id=? AND email=? AND verified_at IS NOT NULL',
   )
@@ -16,6 +17,7 @@ export async function isVerified(env: Env, userId: string, email: string) {
 
 /** Builds the short document that carries a new code. Returns a refusal message at a limit. */
 export async function issueCode(env: Env, user: User, email: string) {
+  if (!email) return 'Save your Kindle email first.'
   const refused = await reserve(env, [
     [
       'code-user',
@@ -56,6 +58,7 @@ export async function issueCode(env: Env, user: User, email: string) {
 }
 
 export async function checkCode(env: Env, user: User, email: string, code: string) {
+  if (!email) return false
   // Count the attempt first, so parallel guesses cannot pass the limit.
   const row = await env.DB.prepare(
     `UPDATE recipients SET attempts=attempts+1
