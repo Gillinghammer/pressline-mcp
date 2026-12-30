@@ -1,0 +1,30 @@
+name = "pressline-mcp"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+compatibility_flags = ["nodejs_compat"]
+routes = [
+  { pattern = "presslinemcp.com", custom_domain = true },
+  { pattern = "www.presslinemcp.com", custom_domain = true }
+]
+
+# Serves the landing page fonts at /fonts.
+[assets]
+directory = "public"
+
+# Set your X Pixel ID to load the X tag on the landing page. Leave it empty to load nothing.
+[vars]
+X_PIXEL_ID = ""
+FROM_EMAIL = "send@presslinemcp.com"
+FROM_NAME = "Pressline"
+# Polar Sandbox product. It must match the product sold by the Checkout Link in src/billing.ts.
+POLAR_PRODUCT_ID = "fd39e099-51a9-4a9b-b9f5-e89e99440aa3"
+
+# Cloudflare Email Sending. The FROM_EMAIL domain must be onboarded in the Cloudflare dashboard.
+[[send_email]]
+name = "EMAIL"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "pressline-db"
+database_id = "e67fc423-2710-4c1b-a9b0-3f7e566bca9d"
+migrations_dir = "migrations"

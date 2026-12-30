@@ -1,0 +1,1 @@
+ALTER TABLE utm_visits ADD COLUMN ref TEXT;

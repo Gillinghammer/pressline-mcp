@@ -1,0 +1,110 @@
+import { expect, test, vi } from 'vitest'
+import { unzlibSync } from 'fflate'
+import { extractUrl, markdownToArticle } from '../src/extract.js'
+import { fetchAndProcessImage, processImage } from '../src/images.js'
+
+test('URL extraction resolves links against the final page and retains metadata', async () => {
+  const page =
+    '<html><head><meta name="author" content="Someone"><meta property="og:site_name" content="News">' +
+    '<title>Story</title><meta property="article:published_time" content="2026-12-30"></head>' +
+    '<body><article><h2>Key facts</h2><p>' +
+    'Lots of interesting things. '.repeat(30) +
+    '<a href="../a">cite</a><img src="/a.png"></p></article></body></html>'
+  const article = await extractUrl('https://example.org', {
+    fetch: async (url) =>
+      url.endsWith('/story')
+        ? new Response(page)
+        : Response.redirect('https://news.example.org/posts/story'),
+  })
+  expect(article).toMatchObject({
+    title: 'Story',
+    byline: 'Someone',
+    siteName: 'News',
+    publishedDate: '2026-12-30',
+    headings: ['Key facts'],
+    images: ['https://news.example.org/a.png'],
+  })
+  expect(article.html).toContain('https://news.example.org/a"')
+})
+
+test('raw HTML strips active content and keeps section names', () => {
+  const article = markdownToArticle({
+    title: 'Example',
+    format: 'html',
+    content:
+      '<h2>A &amp; B</h2><p onclick="alert()">text<a href="javascript:alert()">more</a></p><script>danger</script>',
+  })
+  expect(article.headings).toEqual(['A & B'])
+  expect(article.html).not.toMatch(/alert|script|danger/)
+})
+
+test('redirects to local addresses, failed requests and oversized images are skipped', async () => {
+  const fetch = vi.fn(async () => Response.redirect('https://127.0.0.1/path'))
+  expect(await fetchAndProcessImage('https://example.org', { fetch })).toBeNull()
+  expect(fetch).toHaveBeenCalledTimes(1)
+  for (const response of [
+    new Response('missing', { status: 404 }),
+    new Response(new Uint8Array(3145729)),
+  ]) {
+    expect(
+      await fetchAndProcessImage('https://example.org', { fetch: async () => response }),
+    ).toBeNull()
+  }
+})
+
+test('PNG conversion preserves alpha and computes luminance', () => {
+  const png = Uint8Array.from(
+    atob(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DQAAAEgQGALFXOsAAAAABJRU5ErkJggg==',
+    ),
+    (c) => c.charCodeAt(0),
+  )
+  const image = processImage(png, '../test.jpg')!
+  expect(image.filename).toBe('test.png')
+  expect(image.bytes[25]).toBe(4)
+  expect([...unzlibSync(image.bytes.subarray(41, -16))]).toEqual([0, 76, 128])
+})
+
+test('SVG uses only static geometry and text', () => {
+  const svg =
+    '<svg onload="evil()" viewBox="0 0 100 100"><script>evil()</script><image href="external"/>' +
+    '<rect width="10" height="10" fill="url(external)"/><text>A &amp; B</text></svg>'
+  const result = processImage(new TextEncoder().encode(svg), 'x.png')!
+  expect(result.mimeType).toBe('image/svg+xml')
+  const text = new TextDecoder().decode(result.bytes)
+  expect(text).toContain('viewBox')
+  expect(text).toContain('A &amp; B')
+  expect(text).not.toMatch(/evil|external|script/)
+})
+
+test('interactive graphics retain descriptive links to the web edition', () => {
+  const article = markdownToArticle({
+    title: 'Chart',
+    format: 'html',
+    sourceUrl: 'https://example.org/charts',
+    content: '<figure><canvas aria-label="Prices"></canvas></figure>',
+  })
+  expect(article.html).toContain('href="https://example.org/charts"')
+  expect(article.html).toContain('Prices (web edition)')
+})
+
+test('URL extraction honors the page charset and refuses files that are not web pages', async () => {
+  const latin = Uint8Array.from(
+    '<html><body><article><p>caf\xe9</p></article></body></html>',
+    (c) => c.charCodeAt(0),
+  )
+  const respond = (body: BodyInit, type: string) => ({
+    fetch: async () => new Response(body, { headers: { 'Content-Type': type } }),
+  })
+  const article = await extractUrl(
+    'https://example.org',
+    respond(latin, 'text/html; charset=iso-8859-1'),
+  )
+  expect(article.html).toContain('café')
+  await expect(
+    extractUrl('https://example.org/a.pdf', respond('%PDF-1.7', 'application/pdf')),
+  ).rejects.toThrow('send_file')
+  await expect(extractUrl('https://example.org/a', respond('x', 'image/png'))).rejects.toThrow(
+    'not a web page',
+  )
+})

@@ -1,0 +1,4 @@
+dist
+.wrangler
+package-lock.json
+apps/worker/src/specimen.ts
