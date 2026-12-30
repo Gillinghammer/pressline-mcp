@@ -2,20 +2,12 @@
 <html lang="en">
   <meta charset="utf-8" /><title>Pressline share card</title>
   <style>
-    /* Colors, type and device styling come from apps/worker/src/landing-styles.ts */
+    /* Colors and type come from apps/worker/src/landing-styles.ts. End the headline above the bottom
+       110 pixels. X may lay the page title over the lower left corner, so only the name goes there. */
     @font-face {
       font-family: 'Libre Caslon Condensed';
       font-weight: 600;
       src: url(../../apps/worker/public/fonts/libre-caslon-condensed-600.woff2);
-    }
-    @font-face {
-      font-family: 'Libre Caslon Condensed';
-      font-weight: 400;
-      src: url(../../apps/worker/public/fonts/libre-caslon-condensed-400.woff2);
-    }
-    :root {
-      --ground: #eee;
-      --ink: #111;
     }
     * {
       box-sizing: border-box;
@@ -26,92 +18,56 @@
       width: 1200px;
       height: 630px;
       overflow: hidden;
-      background: var(--ground);
-      color: var(--ink);
+      background: #eee;
+      color: #111;
       font-family: 'Libre Caslon Condensed', Georgia, serif;
-    }
-    .word {
-      position: absolute;
-      right: 60px;
-      top: 153px;
       font-weight: 600;
-      font-size: 56px;
-      line-height: 1;
-      letter-spacing: -0.015em;
     }
     h1 {
       position: absolute;
-      left: 57px;
-      top: 20px;
+      left: 56px;
+      top: 34px;
       font-weight: 600;
-      font-size: 92px;
-      line-height: 1.06;
+      font-size: 105px;
+      line-height: 0.935;
       letter-spacing: -0.022em;
     }
     h1 span {
       display: block;
       white-space: nowrap;
     }
-    .row {
+    .word {
       position: absolute;
       left: 60px;
-      right: 60px;
-      top: 246px;
-      display: flex;
-      justify-content: space-between;
+      top: 562px;
+      font-size: 42px;
+      line-height: 1;
+      letter-spacing: -0.015em;
     }
+    /* One Kindle, large enough to run off the right and bottom edges. */
     .device {
-      position: relative;
-      width: 246px;
-      background: var(--ink);
-      border-radius: 17px;
-      padding: 13px 13px 28px;
+      position: absolute;
+      left: 568px;
+      top: 66px;
+      width: 616px;
+      height: 880px;
+      padding: 42px;
+      border-radius: 48px;
+      background: #111;
+      box-shadow: -26px 33px 0 #bbb;
+      transform: rotate(6.5deg);
     }
-    .screen {
-      position: relative;
-      background: #fff;
-    }
-    .screen img {
+    .device img {
       display: block;
       width: 100%;
-      height: auto;
-    }
-    .screen::after {
-      content: '';
-      position: absolute;
-      inset: 0;
-      background: var(--ground);
-      mix-blend-mode: multiply;
-    }
-    .shadow {
-      position: absolute;
-      left: -15px;
-      top: 100%;
-      width: 276px;
     }
   </style>
   <body>
+    <h1>
+      <span>Anything</span> <span>your AI</span> <span>can make,</span> <span>on your</span>
+      <span>Kindle.</span>
+    </h1>
     <p class="word">Pressline</p>
-    <h1><span>Anything your AI can make,</span><span>on your Kindle.</span></h1>
-    <div class="row">
-      <div class="device">
-        <div class="screen"><img src="../../apps/worker/public/gallery/digest.png" alt="" /></div>
-        <img class="shadow" src="shadow.png" alt="" />
-      </div>
-      <div class="device">
-        <div class="screen"><img src="../../apps/worker/public/gallery/diagram.png" alt="" /></div>
-        <img class="shadow" src="shadow.png" alt="" />
-      </div>
-      <div class="device">
-        <div class="screen">
-          <img src="../../apps/worker/public/gallery/wireframe.png" alt="" />
-        </div>
-        <img class="shadow" src="shadow.png" alt="" />
-      </div>
-      <div class="device">
-        <div class="screen"><img src="../../apps/worker/public/gallery/story.png" alt="" /></div>
-        <img class="shadow" src="shadow.png" alt="" />
-      </div>
-    </div>
+    <div class="device"><img src="../../apps/worker/public/gallery/story.png" alt="" /></div>
   </body>
 </html>

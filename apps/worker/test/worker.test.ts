@@ -566,7 +566,7 @@ it('publishes privacy and terms pages that match the billing state', async () =>
 
 it('gives every public page a link preview with a real image', async () => {
   const { db, env, request } = fixture()
-  const image = 'https://presslinemcp.com/og.png?v=3'
+  const image = 'https://presslinemcp.com/og.png?v=4'
   const titles = new Set<string>()
   for (const path of ['/', '/privacy', '/terms']) {
     const page = await (await request(path)).text()

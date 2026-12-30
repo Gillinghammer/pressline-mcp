@@ -1,6 +1,5 @@
 // Draws the page's two dot patterns: black dots on a clear ground, spaced the way an
-// e-ink screen fakes gray. The share card uses one too. Run `node scripts/build-dither.mjs`
-// after changing them.
+// e-ink screen fakes gray. Run `node scripts/build-dither.mjs` after changing them.
 import { writeFile } from 'node:fs/promises'
 import { png } from './png.mjs'
 
@@ -64,4 +63,3 @@ export const shadow =
   '${uri(shadow)}'
 `,
 )
-await writeFile(new URL('share-card/shadow.png', import.meta.url), dots(shadow))
