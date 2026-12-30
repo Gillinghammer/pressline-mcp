@@ -703,10 +703,13 @@ it('says the price and offers checkout before an unpaid reader is told setup is 
     checkout_url: 'https://checkout.stripe.com/example',
     setup_next_step: expect.stringContaining('check_setup'),
   })
-  expect(await call(key, 'configure', { start_checkout: true, plan: 'year' })).toMatchObject({
+  const yearly = await call(key, 'configure', { start_checkout: true, plan: 'year' })
+  expect(yearly).toMatchObject({
     checkout_url: 'https://checkout.stripe.com/example',
     setup_next_step: expect.stringContaining('Do not give them a second link'),
   })
+  // No other field may send the assistant back for another link.
+  expect(JSON.stringify(yearly)).not.toContain('start_checkout')
   // The payment can arrive before the webhook, so nobody who paid is sent to pay again.
   const waiting = await call(key, 'check_setup')
   expect(waiting.subscribed).toBe(false)

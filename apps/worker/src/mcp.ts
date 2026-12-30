@@ -302,7 +302,10 @@ async function execute(
       note: kindleNote(recipient),
       mode: user.mode,
       access: user.access,
-      sending: (await refusal(env, user)) ?? 'ready',
+      sending:
+        link && user.access !== 'operator'
+          ? 'Off until the payment goes through.'
+          : ((await refusal(env, user)) ?? 'ready'),
       provider: provider?.provider ?? 'dry_run',
       sender: address,
       setup_guide: input.show_setup_guide

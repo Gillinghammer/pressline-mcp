@@ -39,7 +39,7 @@ export function subscribeStep(env: Env, user: User) {
 }
 
 const oldKey =
-  'This key only builds previews. To subscribe, remove Pressline from your assistant, then add it again without a key and sign in by email. The steps are at https://presslinemcp.com/install.'
+  'This key only builds previews. To subscribe, add Pressline to your assistant again without a key and sign in by email. That starts a new account, so save the feeds from list_feeds first and keep the old key if you want its history. The steps are at https://presslinemcp.com/install.'
 
 export const checkoutPlan = z.enum(['month', 'year']).default('month')
 
